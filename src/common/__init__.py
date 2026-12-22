@@ -1,0 +1,67 @@
+"""Shared interfaces and data contracts for bio-inspired hardware-aware YOLO pruning.
+
+Tracks A (Hardware, Infrastructure & Baselines) and B (Bio-Dynamics & Evolution)
+converge exclusively through the three modules in this package:
+  - lut.py:      Pairwise latency lookup tables (real JSON & mock step) and tile costs.
+  - depgraph.py: DepGraph group map, YOLO partition tagging, and C2f_v2 compatibility patch.
+  - pruning.py:  PruningMask contract, soft-mask hooks, physical pruning, stats & I/O.
+"""
+
+from .depgraph import (
+    C2f_v2,
+    DepGraphGroupMap,
+    GroupInfo,
+    build_depgraph,
+    find_default_ignored_layers,
+    infer_shortcut,
+    load_group_map,
+    replace_c2f_with_c2f_v2,
+    save_group_map,
+    unwrap_detection_model,
+)
+from .lut import (
+    JSONLatencyLUT,
+    LatencyLUT,
+    MockStepLatencyLUT,
+    PairLatencyTable,
+    compute_tile_costs,
+    load_lut,
+    save_lut,
+)
+from .pruning import (
+    ChannelMaskHookManager,
+    PruningMask,
+    apply_physical_pruning,
+    compute_model_stats,
+    load_pruned_checkpoint,
+    save_pruned_checkpoint,
+)
+
+__all__ = [
+    # lut
+    "LatencyLUT",
+    "PairLatencyTable",
+    "JSONLatencyLUT",
+    "MockStepLatencyLUT",
+    "compute_tile_costs",
+    "load_lut",
+    "save_lut",
+    # depgraph
+    "C2f_v2",
+    "GroupInfo",
+    "DepGraphGroupMap",
+    "build_depgraph",
+    "find_default_ignored_layers",
+    "infer_shortcut",
+    "replace_c2f_with_c2f_v2",
+    "save_group_map",
+    "load_group_map",
+    "unwrap_detection_model",
+    # pruning
+    "PruningMask",
+    "ChannelMaskHookManager",
+    "apply_physical_pruning",
+    "compute_model_stats",
+    "save_pruned_checkpoint",
+    "load_pruned_checkpoint",
+]
