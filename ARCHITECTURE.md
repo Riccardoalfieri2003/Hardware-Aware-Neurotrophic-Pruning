@@ -72,19 +72,32 @@ class LatencyLUT:
 ```
 *Note: Must include a `MockStepLUT(tile_size=16)` subclass implementing the same interface so Person B can develop before real profiling finishes.*
 
+*The mock is `MockStepLatencyLUT(tile_step=16)` and implements the same interface, so Person B can develop before real profiling finishes. Also here: `compute_tile_costs(...)` ($m_i$), `save_lut` / `load_lut`.*
+
 ### `src/common/depgraph.py`
-Exports `artifacts/group_map.json` with schema:
+- `prepare_model(model)`: float copy of the dense detector with `C2f` replaced by `C2f_v2`. **Always start from this**, so module names match across group map, masks and pruning.
+- `build_depgraph(model, example_inputs) -> (DepGraphGroupMap, dg)`; `save_group_map` / `load_group_map` (e.g. `artifacts/group_map.json`):
 ```json
 {
-  "group_0": {
-    "partition": "backbone",
-    "initial_channels": 64,
-    "layers": ["model.1.conv", "model.1.bn"]
-  }
+  "schema_version": "1.0",
+  "groups": [
+    {
+      "group_id": "model.4.cv1.conv",
+      "partition": "backbone",
+      "num_channels": 32,
+      "member_names": ["model.4.cv1.conv", "model.4.m.0.cv2.conv", "model.4.m.1.cv2.conv"],
+      "next_layer_names": ["model.4.m.0.cv1.conv", "model.4.m.1.cv1.conv", "model.4.cv2.conv"]
+    }
+  ]
 }
 ```
+(abridged). `group_id` is the group's first layer in model order. The map depends on model size **and class count** (the head widths change), so build it on the dense model already adapted to the dataset.
 
 ### `src/common/pruning.py`
-- **Mask format:** `Dict[str, torch.Tensor]` mapping `group_id -> 1D binary tensor of shape (initial_channels,)` where `1` = alive, `0` = dead.
-- `apply_soft_masks(model, masks)`: Multiplies channel outputs by binary masks during Phase 1.
-- `prune_physically(model, masks)`: Uses `torch-pruning` to permanently remove dead groups before Phase 2 export and benchmarking.
+- **Mask format:** `PruningMask`, `group_id -> 1D bool numpy array` of shape `(num_channels,)`; `True` = alive, `False` = dead.
+- `ChannelMaskHookManager(model, group_map)`: soft masks for Phase 1. Zeroes the BatchNorm output of each member, so outputs equal those of the physically pruned network.
+- `apply_physical_pruning(model, group_map, mask, example_inputs)`: permanent removal via `torch-pruning`.
+- `save_pruned_checkpoint` / `load_pruned_checkpoint`, `compute_model_stats`.
+
+### `src/common/trainer.py`
+- `trainer_for(model)`: Ultralytics trainer class that keeps a pruned architecture. **Do not call `YOLO(...).train()` on a pruned model**: it rebuilds the dense network from YAML.

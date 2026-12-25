@@ -10,6 +10,7 @@ in torch-pruning (eliminating the chunk(2, 1) split bottleneck).
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -34,37 +35,30 @@ def unwrap_detection_model(model: nn.Module) -> nn.Module:
     return model
 
 
-def _make_conv_like(template_conv_wrapper: nn.Module, in_c: int, out_c: int) -> nn.Module:
-    """Create a Conv wrapper matching Ultralytics Conv(c1, c2, 1, 1) without hard import."""
-    cls = type(template_conv_wrapper)
-    if cls.__name__ == "Conv" and hasattr(template_conv_wrapper, "conv"):
-        return cls(in_c, out_c, 1, 1)
-    # Fallback for mock tests using a simple Conv/BN/SiLU container
-    has_bias = template_conv_wrapper.conv.bias is not None
-    conv = nn.Conv2d(in_c, out_c, kernel_size=1, stride=1, padding=0, bias=has_bias)
-    if hasattr(template_conv_wrapper, "bn") and isinstance(template_conv_wrapper.bn, nn.BatchNorm2d):
-        bn = nn.BatchNorm2d(
-            out_c,
-            eps=template_conv_wrapper.bn.eps,
-            momentum=template_conv_wrapper.bn.momentum,
-            affine=template_conv_wrapper.bn.affine,
-            track_running_stats=template_conv_wrapper.bn.track_running_stats,
-        )
-    else:
-        bn = nn.Identity()
-    act = getattr(template_conv_wrapper, "act", nn.Identity())
+def _slice_conv_block(block: nn.Module, channels: slice) -> nn.Module:
+    """Copy an Ultralytics Conv (conv + bn + act), keeping only `channels` of its output.
 
-    class _SimpleConvBlock(nn.Module):
-        def __init__(self, c: nn.Conv2d, b: nn.Module, a: nn.Module) -> None:
-            super().__init__()
-            self.conv = c
-            self.bn = b
-            self.act = a
-
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            return self.act(self.bn(self.conv(x)))
-
-    return _SimpleConvBlock(conv, bn, act)
+    Deep-copying preserves BatchNorm eps/momentum (YOLOv8 uses eps=1e-3, not the PyTorch
+    default 1e-5), the activation, device, dtype and train/eval mode.
+    """
+    new = copy.deepcopy(block)
+    conv = new.conv
+    conv.weight = nn.Parameter(conv.weight[channels].clone(), requires_grad=conv.weight.requires_grad)
+    if conv.bias is not None:
+        conv.bias = nn.Parameter(conv.bias[channels].clone(), requires_grad=conv.bias.requires_grad)
+    conv.out_channels = conv.weight.shape[0]
+    bn = getattr(new, "bn", None)
+    if isinstance(bn, nn.BatchNorm2d):
+        for attr in ("weight", "bias"):
+            param = getattr(bn, attr)
+            if param is not None:
+                setattr(bn, attr, nn.Parameter(param[channels].clone(), requires_grad=param.requires_grad))
+        for attr in ("running_mean", "running_var"):
+            buf = getattr(bn, attr)
+            if buf is not None:
+                setattr(bn, attr, buf[channels].clone())
+        bn.num_features = conv.out_channels
+    return new
 
 
 def infer_shortcut(bottleneck: nn.Module) -> bool:
@@ -105,53 +99,23 @@ class C2f_v2(nn.Module):
     @classmethod
     def from_c2f(cls, c2f: nn.Module) -> "C2f_v2":
         """Build C2f_v2 from an existing Ultralytics C2f module with exact weight transfer."""
-        old_cv1 = c2f.cv1
-        in_c = old_cv1.conv.in_channels
-        total_out = old_cv1.conv.out_channels
+        total_out = c2f.cv1.conv.out_channels
         if total_out % 2 != 0:
             raise ValueError(f"C2f cv1 out_channels must be even, got {total_out}.")
         half = total_out // 2
-
-        cv0 = _make_conv_like(old_cv1, in_c, half)
-        cv1 = _make_conv_like(old_cv1, in_c, half)
-
-        # Match device & dtype of the original layer
-        device = old_cv1.conv.weight.device
-        dtype = old_cv1.conv.weight.dtype
-        cv0.to(device=device, dtype=dtype)
-        cv1.to(device=device, dtype=dtype)
-
-        with torch.no_grad():
-            cv0.conv.weight.copy_(old_cv1.conv.weight[:half])
-            cv1.conv.weight.copy_(old_cv1.conv.weight[half:])
-            if old_cv1.conv.bias is not None:
-                cv0.conv.bias.copy_(old_cv1.conv.bias[:half])
-                cv1.conv.bias.copy_(old_cv1.conv.bias[half:])
-
-            if (
-                hasattr(old_cv1, "bn")
-                and isinstance(old_cv1.bn, nn.BatchNorm2d)
-                and hasattr(cv0, "bn")
-                and isinstance(cv0.bn, nn.BatchNorm2d)
-            ):
-                for attr in ("weight", "bias", "running_mean", "running_var"):
-                    src = getattr(old_cv1.bn, attr, None)
-                    if src is not None:
-                        getattr(cv0.bn, attr).copy_(src[:half])
-                        getattr(cv1.bn, attr).copy_(src[half:])
-                if hasattr(old_cv1.bn, "num_batches_tracked") and old_cv1.bn.num_batches_tracked is not None:
-                    cv0.bn.num_batches_tracked.copy_(old_cv1.bn.num_batches_tracked)
-                    cv1.bn.num_batches_tracked.copy_(old_cv1.bn.num_batches_tracked)
-
-            if hasattr(old_cv1, "act") and hasattr(cv0, "act"):
-                cv0.act = old_cv1.act
-                cv1.act = old_cv1.act
-
-        # Preserve eval/train mode
-        cv0.train(old_cv1.training)
-        cv1.train(old_cv1.training)
-
-        return cls(cv0=cv0, cv1=cv1, cv2=c2f.cv2, m=c2f.m, c=half)
+        new = cls(
+            cv0=_slice_conv_block(c2f.cv1, slice(0, half)),
+            cv1=_slice_conv_block(c2f.cv1, slice(half, total_out)),
+            cv2=c2f.cv2,
+            m=c2f.m,
+            c=half,
+        )
+        # Ultralytics' DetectionModel.forward relies on these per-layer attributes
+        for attr in ("i", "f", "type", "np"):
+            if hasattr(c2f, attr):
+                setattr(new, attr, getattr(c2f, attr))
+        new.training = c2f.training
+        return new
 
 
 def replace_c2f_with_c2f_v2(module: nn.Module) -> int:
@@ -376,6 +340,19 @@ def _extract_group_members_and_consumers(
     return members, consumers
 
 
+def prepare_model(model: nn.Module) -> nn.Module:
+    """Return a float32 copy of the dense detector with C2f already replaced by C2f_v2.
+
+    This is the starting point for everything else (group map, soft masks, physical
+    pruning): module names must match across all three. The input is left untouched.
+    """
+    prepared = copy.deepcopy(unwrap_detection_model(model)).float()
+    replace_c2f_with_c2f_v2(prepared)
+    for p in prepared.parameters():
+        p.requires_grad_(True)
+    return prepared
+
+
 def build_depgraph(
     model: nn.Module,
     example_inputs: torch.Tensor,
@@ -389,7 +366,9 @@ def build_depgraph(
 
     Important:
       - Requires `torch-pruning` installed.
-      - Replaces C2f -> C2f_v2 in place when `replace_c2f=True` (recommended for YOLOv8).
+      - Replaces C2f -> C2f_v2 IN PLACE when `replace_c2f=True`. Pass the result of
+        prepare_model() to avoid modifying your dense model.
+      - `group_id` is the name of the group's first layer (e.g. "model.4.cv1.conv").
       - Enables AutoGrad temporarily during tracing (required by torch-pruning).
     """
     try:
@@ -435,30 +414,34 @@ def build_depgraph(
                 p.requires_grad_(saved_req_grad[n])
         det_model.train(was_training)
 
+    order = {name: i for i, name in enumerate(module_to_name.values())}
     group_infos: list[GroupInfo] = []
-    for idx, tp_group in enumerate(raw_groups):
-        root_dep, _root_idxs = tp_group[0]
-        root_mod = root_dep.target.module
-        root_name = module_to_name.get(id(root_mod), f"unknown_{idx}")
+    for tp_group in raw_groups:
+        root_mod = tp_group[0][0].target.module
+        root_name = module_to_name[id(root_mod)]
         out_ch, in_ch = _module_channels(root_mod)
         members, consumers = _extract_group_members_and_consumers(tp_group, module_to_name)
         if root_name not in members:
-            members.insert(0, root_name)
-        partition = classify_module_partition(root_name, backbone_end=b_end, head_start=h_start)
-        group_id = f"g{idx:03d}_{root_name}"
+            members.append(root_name)
+        members.sort(key=order.__getitem__)
+        consumers.sort(key=order.__getitem__)
+        # Name the group after its first layer in model order, so ids do not depend on
+        # the order in which torch-pruning happens to discover groups.
+        root_name = members[0]
         group_infos.append(
             GroupInfo(
-                group_id=group_id,
+                group_id=root_name,
                 root_name=root_name,
                 root_module_type=type(root_mod).__name__,
                 num_channels=out_ch,
                 in_channels=in_ch,
-                partition=partition,
+                partition=classify_module_partition(root_name, backbone_end=b_end, head_start=h_start),
                 member_names=members,
                 next_layer_names=consumers,
                 is_prunable=True,
             )
         )
+    group_infos.sort(key=lambda g: order[g.root_name])
 
     group_map = DepGraphGroupMap(
         groups=group_infos,

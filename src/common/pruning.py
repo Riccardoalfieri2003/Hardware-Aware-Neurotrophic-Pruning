@@ -167,11 +167,50 @@ class PruningMask:
         return cls.from_dict(data)
 
 
+class _MaskHook:
+    """Forward hook that multiplies a module's output by its group mask.
+
+    A module-level class rather than a closure, so a hooked model can still be
+    deep-copied and pickled (Ultralytics does both for EMA and checkpoints).
+    """
+
+    def __init__(self, masks: dict[str, torch.Tensor], group_id: str) -> None:
+        self.masks = masks
+        self.group_id = group_id
+
+    def __call__(self, _mod: nn.Module, _inp: Any, out: torch.Tensor) -> torch.Tensor:
+        m = self.masks[self.group_id]
+        if m.device != out.device or m.dtype != out.dtype:
+            m = self.masks[self.group_id] = m.to(device=out.device, dtype=out.dtype)
+        shape = [1] * out.ndim
+        shape[1] = -1
+        return out * m.view(shape)
+
+
+def _mask_target(name_to_module: Mapping[str, nn.Module], conv_name: str) -> nn.Module:
+    """Module whose output must be zeroed to silence the channels of `conv_name`.
+
+    In a conv -> BatchNorm -> activation block, zeroing the conv output is not enough:
+    BatchNorm turns the zeros back into non-zero values. Hook the paired BatchNorm.
+    """
+    conv = name_to_module[conv_name]
+    parent_name, _, leaf = conv_name.rpartition(".")
+    if leaf == "conv":
+        bn = getattr(name_to_module.get(parent_name), "bn", None)
+        if isinstance(bn, nn.BatchNorm2d) and bn.num_features == conv.out_channels:
+            return bn
+    return conv
+
+
 class ChannelMaskHookManager:
     """Applies soft binary channel masks via non-in-place PyTorch forward hooks.
 
     Used during Phase 1 trophic dynamics so dead channels output zero without
-    reshaping matrices on every update step. Supports context-manager cleanup.
+    reshaping matrices on every update step. The network output is identical to
+    that of the physically pruned model. Supports context-manager cleanup.
+
+    `model` must already be prepared (see prepare_model): same module names as the
+    group map.
     """
 
     def __init__(
@@ -184,14 +223,16 @@ class ChannelMaskHookManager:
         self.group_map = group_map
         name_to_module = dict(self.model.named_modules())
 
-        # Determine device/dtype from first model parameter
-        try:
-            p0 = next(self.model.parameters())
-            self._device = p0.device
-            self._dtype = p0.dtype
-        except StopIteration:
-            self._device = torch.device("cpu")
-            self._dtype = torch.float32
+        missing = [n for g in group_map.groups for n in g.member_names if n not in name_to_module]
+        if missing:
+            raise KeyError(
+                f"Layers {missing[:3]} from the group map are not in the model. "
+                "Did you forget prepare_model()?"
+            )
+
+        p0 = next(self.model.parameters())
+        self._device = p0.device
+        self._dtype = p0.dtype
 
         self._mask_tensors: dict[str, torch.Tensor] = {}
         self._handles: list[torch.utils.hooks.RemovableHandle] = []
@@ -205,29 +246,9 @@ class ChannelMaskHookManager:
                 init_arr, device=self._device, dtype=self._dtype
             )
             for member_name in g.member_names:
-                mod = name_to_module.get(member_name)
-                if mod is None or not isinstance(mod, (nn.Conv2d, nn.Linear)):
-                    continue
-                handle = mod.register_forward_hook(self._make_hook(g.group_id))
-                self._handles.append(handle)
-
-    def _make_hook(self, group_id: str):
-        def _hook(_mod: nn.Module, _inp: Any, out: torch.Tensor) -> torch.Tensor:
-            if not isinstance(out, torch.Tensor):
-                return out
-            m = self._mask_tensors[group_id]
-            if m.device != out.device or m.dtype != out.dtype:
-                m = m.to(device=out.device, dtype=out.dtype)
-                self._mask_tensors[group_id] = m
-            if out.ndim == 4:
-                return out * m.view(1, -1, 1, 1)
-            if out.ndim == 2:
-                return out * m.view(1, -1)
-            shape = [1] * out.ndim
-            shape[1] = -1
-            return out * m.view(*shape)
-
-        return _hook
+                target = _mask_target(name_to_module, member_name)
+                hook = _MaskHook(self._mask_tensors, g.group_id)
+                self._handles.append(target.register_forward_hook(hook))
 
     def update_mask(self, group_id: str, alive_mask: np.ndarray | torch.Tensor) -> None:
         """Update the live binary mask for one group (True/1 = alive, False/0 = dead)."""
@@ -240,7 +261,6 @@ class ChannelMaskHookManager:
             t = torch.as_tensor(np.asarray(alive_mask, dtype=np.float32), device=self._device, dtype=self._dtype)
         if t.ndim != 1 or t.shape[0] != expected:
             raise ValueError(f"Mask for '{group_id}' must have shape ({expected},), got {tuple(t.shape)}.")
-        # Clamp strictly to {0, 1} semantics when bool/binary floats are passed
         self._mask_tensors[group_id].copy_(t)
 
     def update_all(self, pruning_mask: PruningMask) -> None:
@@ -341,6 +361,13 @@ def apply_physical_pruning(
             root_mod = name_to_module.get(g.root_name)
             if root_mod is None:
                 raise KeyError(f"Root module '{g.root_name}' for group '{g.group_id}' not found in model.")
+            width = getattr(root_mod, "out_channels", getattr(root_mod, "out_features", None))
+            if width != g.num_channels:
+                raise ValueError(
+                    f"'{g.root_name}' has {width} channels but the group map says {g.num_channels}. "
+                    "The group map was built on a different model (other size, class count, "
+                    "or an already pruned one)."
+                )
             prune_fn = _prune_fn_for_module(tp, root_mod)
             tp_group = dg.get_pruning_group(root_mod, prune_fn, idxs=prune_idxs)
             if not dg.check_pruning_group(tp_group):

@@ -1,0 +1,16 @@
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+venv_instructions
+
+# Heavy artifacts: keep locally or on Google Drive
+data/
+datasets/
+runs/
+weights/
+*.pt
+*.pth
+*.onnx
+*.engine
+*_openvino_model/

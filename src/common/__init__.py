@@ -1,10 +1,12 @@
 """Shared interfaces and data contracts for bio-inspired hardware-aware YOLO pruning.
 
 Tracks A (Hardware, Infrastructure & Baselines) and B (Bio-Dynamics & Evolution)
-converge exclusively through the three modules in this package:
+converge exclusively through the modules in this package:
   - lut.py:      Pairwise latency lookup tables (real JSON & mock step) and tile costs.
   - depgraph.py: DepGraph group map, YOLO partition tagging, and C2f_v2 compatibility patch.
   - pruning.py:  PruningMask contract, soft-mask hooks, physical pruning, stats & I/O.
+  - trainer.py:  Ultralytics trainer that keeps a pruned architecture (needs ultralytics,
+                 so import it explicitly: `from src.common.trainer import ...`).
 """
 
 from .depgraph import (
@@ -12,9 +14,11 @@ from .depgraph import (
     DepGraphGroupMap,
     GroupInfo,
     build_depgraph,
+    classify_module_partition,
     find_default_ignored_layers,
     infer_shortcut,
     load_group_map,
+    prepare_model,
     replace_c2f_with_c2f_v2,
     save_group_map,
     unwrap_detection_model,
@@ -51,6 +55,8 @@ __all__ = [
     "GroupInfo",
     "DepGraphGroupMap",
     "build_depgraph",
+    "classify_module_partition",
+    "prepare_model",
     "find_default_ignored_layers",
     "infer_shortcut",
     "replace_c2f_with_c2f_v2",

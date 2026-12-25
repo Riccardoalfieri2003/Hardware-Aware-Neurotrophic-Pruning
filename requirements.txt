@@ -1,0 +1,12 @@
+# Versions the tests were last run with are noted in PROGRESS.md.
+torch>=2.2
+torchvision
+ultralytics>=8.3,<9
+torch-pruning>=1.5,<2
+numpy
+pymoo>=0.6
+pytest
+# ONNX export test and the CPU latency target
+onnx
+onnxruntime
+onnxslim

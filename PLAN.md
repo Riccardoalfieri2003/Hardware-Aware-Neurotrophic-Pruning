@@ -3,10 +3,10 @@
 Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 
 ## Phase 0 — Shared Foundation (Both)
-- [ ] Set up GitHub repo, `.gitignore`, and `requirements.txt` (`ultralytics`, `torch-pruning`, `pymoo`, `pytest`).
+- [x] Set up GitHub repo, `.gitignore`, and `requirements.txt` (`ultralytics`, `torch-pruning`, `pymoo`, `pytest`).
 - [ ] Lock dataset choice (`VOC.yaml` or `VisDrone.yaml`) and generate fixed 3-way split indices (`train`, `control`, `val`).
 - [ ] Lock target latency device (CPU ONNX/OpenVINO vs. single GPU TensorRT FP16).
-- [ ] Implement shared contracts in `src/common/`: `lut.py` (with mock step-function LUT), `depgraph.py`, and `pruning.py`.
+- [x] Implement shared contracts in `src/common/`: `lut.py` (with mock step-function LUT), `depgraph.py`, and `pruning.py`.
 
 ---
 
@@ -62,4 +62,4 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ## Phase 7 — Report & Presentation
 - [ ] **[Person A]** Draft hardware, LUT, engineering baselines, benchmarking, and tile-alignment (D3) sections.
 - [ ] **[Person B]** Draft biology, Lotka-Volterra math, evolution/co-evolution, and D0/D2/D4/D5 sections.
-- [ ] **[Both]** Co-write honest discussion of D1, limitations, and presentation slides.
+- [ ] **[Both]** Co-write honest discussion of D1, limitations, and presentation slides.
