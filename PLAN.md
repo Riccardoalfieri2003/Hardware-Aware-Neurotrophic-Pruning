@@ -21,8 +21,8 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ## Phase 2 — Lookup Table & Core Dynamics
 - [ ] **[Person A]** Measure full pairwise-layer LUT (`artifacts/lut_<device>.json`) and validate against full-network timings.
 - [ ] **[Person A]** Implement engineering baselines: Dense YOLO, Uniform Taylor, Network Slimming, and FPGM.
-- [ ] **[Person B]** Implement Lotka-Volterra trophic dynamics in `src/dynamics/` using the mock LUT.
-- [ ] **[Person B]** Verify numerical stability (no NaNs on masked channels, alive-only normalization, apoptosis counter $\kappa$).
+- [~] **[Person B]** Implement Lotka-Volterra trophic dynamics in `src/dynamics/` using the mock LUT.
+- [~] **[Person B]** Verify numerical stability (no NaNs on masked channels, alive-only normalization, apoptosis counter $\kappa$).
 - [ ] **[Sync]** Person A hands over real LUT; Person B swaps it in.
 
 ---

@@ -4,6 +4,14 @@
 
 ---
 
+## [2026-12-25] — Trophic equations implemented (not yet on YOLO)
+- **Author:** Alessio / Claude (Person B)
+- **Done:** `TrophicParams` and `TrophicLayer` in `src/dynamics/trophic.py`: one layer, NumPy only, mock LUT. The caller passes Taylor importance and correlation, and gets the alive mask back.
+- **Tested:** 15 tests in `tests/test_trophic.py`; same survivors as the proposal simulation in 24 of 24 cases. About 1 ms per update at 256 channels, 8 ms at 512.
+- **Files:** `src/dynamics/`, `tests/test_trophic.py`, `PLAN.md`. **Next:** measure Taylor importance, correlation and layer support on a real YOLO.
+
+---
+
 ## [2026-12-25] — Proposal for the dynamics, version 2 (awaiting Riccardo)
 - **Author:** Alessio / Claude (Person B: `src/dynamics/`, `src/evolution/`; Riccardo is Person A)
 - **Done:** Wrote `PROPOSAL_dynamics.md` (in Italian): rescaled local cost, layer trophic support with a new gene gamma, exponential update, bias-corrected correlations, p = 2 as starting point. Checked on synthetic data only (`scripts/sim_dynamics_proposal.py`), not on YOLO.
