@@ -11,6 +11,25 @@
 
 ---
 
+## 0. Preliminary measurements on the dense network
+YOLOv8n COCO weights, coco128 (images the network was trained on), 640 px, mock LUT, gamma = 0.5, kappa = 0.25. No fine-tuning and no mAP: **this is not Test D0**.
+
+- **Redundancy:** the most similar other channel has median |rho| = 0.37; almost no channel has a near-duplicate (|rho| > 0.8).
+- **Support:** s_L ranges from 0.14 to 10.4. It predicts the loss increase when a layer loses its 25% least useful channels (rank correlation 0.55 on 32 images); layer width does not (-0.07).
+- **Own rule:** with lambda = 1, choices made on separate image halves agree more with each other than with the utility ranking in 49 of 54 layers.
+- **Quality:** one layer pruned at a time, channels chosen on 64 images, loss measured on others. "Lost for good" is the share of importance in dead channels that survivors cannot rebuild linearly.
+
+| lambda, p | Images | Loss increase, median: dynamics / ranking / random | Lower loss than ranking | Lost for good: dynamics / ranking | Less lost than ranking |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 0.25, 2 | 16 | 0.043 / 0.025 / 0.101 | 12 of 40 layers | 0.040 / 0.049 | 30 of 40 layers |
+| 0.5, 2 | 16 | 0.087 / 0.070 / 0.262 | 20 of 47 | 0.080 / 0.084 | 37 of 47 |
+| 1, 2 | 32 | 0.232 / 0.181 / 0.427 | 13 of 55 | 0.181 / 0.177 | 32 of 55 |
+| 4, 4 | 16 | 0.054 / 0.031 / 0.096 | 14 of 46 | 0.039 / 0.035 | 29 of 46 |
+
+Reproduce with `scripts/measure_signals.py`, `scripts/compare_with_ranking.py` and `scripts/layer_damage.py`.
+
+---
+
 ## 1. Gate 2 — Test D0 (Single-Layer / Manual Dynamics vs. Greedy)
 | Layer / Model | $\lambda$ | $p$ | Jaccard vs. Greedy | Greedy mAP (control) | Dynamics mAP (control) | Pass? |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |

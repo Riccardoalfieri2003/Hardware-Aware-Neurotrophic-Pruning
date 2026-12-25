@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-25] — Signals measured on YOLOv8n
+- **Author:** Alessio / Claude (Person B)
+- **Done:** `SignalCollector` and `trophic_support` in `src/dynamics/signals.py`, plus three scripts: `measure_signals.py`, `compare_with_ranking.py`, `layer_damage.py`. 6 tests on a tiny network with known answers.
+- **Found:** the dynamics is not a disguised ranking, but without fine-tuning it damages the loss more than the ranking in most layers. With lambda 0.25-0.5 it keeps channels that are harder to rebuild. Numbers in `EXPERIMENTS.md`, section 0.
+- **Note:** commit `80ee175` lacks `src/dynamics/signals.py`, so `import src.dynamics` fails there; it needs the files of this entry.
+- **Next:** the same comparison after a short fine-tuning, which is the real Test D0. It needs the dataset choice.
+
+---
+
 ## [2026-12-25] — Trophic equations implemented (not yet on YOLO)
 - **Author:** Alessio / Claude (Person B)
 - **Done:** `TrophicParams` and `TrophicLayer` in `src/dynamics/trophic.py`: one layer, NumPy only, mock LUT. The caller passes Taylor importance and correlation, and gets the alive mask back.
