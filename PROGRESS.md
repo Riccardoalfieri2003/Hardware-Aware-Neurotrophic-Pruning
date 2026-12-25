@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-25] — Proposal for the dynamics, version 2 (awaiting Riccardo)
+- **Author:** Alessio / Claude (Person B: `src/dynamics/`, `src/evolution/`; Riccardo is Person A)
+- **Done:** Wrote `PROPOSAL_dynamics.md` (in Italian): rescaled local cost, layer trophic support with a new gene gamma, exponential update, bias-corrected correlations, p = 2 as starting point. Checked on synthetic data only (`scripts/sim_dynamics_proposal.py`), not on YOLO.
+- **Tested:** Riccardo's fast tests pass with random weights on CPU, and on an RTX 4060 except `test_pruning_one_group_at_a_time`, not run there. Slow tests not run.
+- **Open bug:** soft masks do not follow `deepcopy`, so the model built by `trainer_for` and the EMA copy stay dense without any error. Fix suggested in the proposal, not applied.
+- **Next:** Riccardo to answer the three questions at the top of the proposal; Person B starts `src/dynamics/`.
+
+---
+
 ## [2026-12-25] — Shared code fixed and tested
 - **Author:** Claude (with Person A)
 - **Done:** Fixed `C2f_v2` (forward crash, wrong BatchNorm eps) and soft masks (did not match physical pruning); stable `group_id`; added `prepare_model`, `trainer_for`, tests, `requirements.txt`, `.gitignore`.
@@ -17,4 +26,4 @@
 - **Author:** <Name / Agent>
 - **Done:** Created GitHub repository and added root agent-driven documentation (`AGENTS.md`, `CLAUDE.md`, `PLAN.md`, `ARCHITECTURE.md`, `PROGRESS.md`, `EXPERIMENTS.md`).
 - **Files modified:** Root `.md` files.
-- **Next:** Lock dataset (`VOC.yaml` vs. `VisDrone.yaml`), target latency device, and assign Person A / Person B tracks.
+- **Next:** Lock dataset (`VOC.yaml` vs. `VisDrone.yaml`), target latency device, and assign Person A / Person B tracks.
