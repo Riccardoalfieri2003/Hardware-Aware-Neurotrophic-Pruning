@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-28] — Phase 1 runtime pipeline & CPU step sweeps (ONNX Runtime + OpenVINO)
+- **Author:** Riccardo / Gemini (Person A, branch `Riccardo`)
+- **Done:** Built `src/hardware/` (`runtime.py`, `steps.py`) with ONNX Runtime, OpenVINO, and TensorRT FP16 backends, `scripts/profile_steps.py`, thin Colab TensorRT launcher `notebooks/profile_steps_colab.ipynb`, and 8 unit tests in `tests/test_hardware.py`.
+- **Measured (YOLOv8n, imgsz=640, batch=1, 1–128 ch, 4 CPU threads):** Both runtimes show real width-dependent structure. **OpenVINO** shows clean AVX2 `step=8` staircases (contrast up to 4.33 on `model.4.m.0.cv1.conv` 80x80) plus a oneDNN kernel switch at 64 ch; **ONNX Runtime** shows strong penalties on non-multiples of 8 and `step=32` boundary contrast (2.68–3.31). Artifacts saved under `artifacts/step_profile_yolov8n_{onnxruntime,openvino}/`.
+- **Tested:** `pytest tests/test_hardware.py` (8 passed). TensorRT backend written and ready for Colab but not executed locally (CPU-only machine).
+- **Next:** Decide Gate 1 target runtime (ONNX Runtime vs. OpenVINO CPU vs. TensorRT GPU), freeze per-convolution LUT interface in `src/common/lut.py`, and build Phase 2 full per-conv LUT profiler.
+
+---
+
 ## [2026-12-28] — Proposal v2 adopted & soft-mask deepcopy fix
 - **Author:** Riccardo / Gemini (Person A)
 - **Done:** Accepted `PROPOSAL_dynamics.md` (v2 equations, 19-gene genome with $\gamma$, per-convolution LUT design, $\gamma = 0$ ablation). Added `_MaskHook.__deepcopy__` in `src/common/pruning.py` so `trainer_for` and EMA copies stay synchronized with mask updates, plus `test_soft_mask_follows_deepcopy` in `tests/test_yolo_models.py`.

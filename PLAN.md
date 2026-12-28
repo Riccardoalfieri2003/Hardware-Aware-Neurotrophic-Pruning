@@ -11,10 +11,10 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ---
 
 ## Phase 1 — Setup & Hardware Steps
-- [ ] **[Person A]** Set up target runtime export pipeline (TensorRT or ONNX/OpenVINO) and `scripts/profile_steps.py`.
-- [ ] **[Person A]** Sweep 1–128 channels on sample YOLO layers to measure real latency steps and determine true tile size.
+- [x] **[Person A]** Set up target runtime export pipeline (TensorRT or ONNX/OpenVINO) and `scripts/profile_steps.py`.
+- [x] **[Person A]** Sweep 1–128 channels on sample YOLO layers to measure real latency steps and determine true tile size.
 - [x] **[Person B]** Implement `DepGraph` group extraction (`group_map.json`) and Taylor EMA / activation correlation hooks.
-- [ ] **[Gate 1 — Go/No-Go]** Confirm usable latency steps on `YOLOv8n` or trigger Plan B (`YOLOv8s`, higher resolution, or CPU-first target). Freeze `src/common/` interfaces.
+- [~] **[Gate 1 — Go/No-Go]** Confirm usable latency steps on `YOLOv8n` or trigger Plan B (`YOLOv8s`, higher resolution, or CPU-first target). Freeze `src/common/` interfaces.
 
 ---
 
