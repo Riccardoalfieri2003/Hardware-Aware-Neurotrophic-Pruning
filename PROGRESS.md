@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-28] — Proposal v2 adopted & soft-mask deepcopy fix
+- **Author:** Riccardo / Gemini (Person A)
+- **Done:** Accepted `PROPOSAL_dynamics.md` (v2 equations, 19-gene genome with $\gamma$, per-convolution LUT design, $\gamma = 0$ ablation). Added `_MaskHook.__deepcopy__` in `src/common/pruning.py` so `trainer_for` and EMA copies stay synchronized with mask updates, plus `test_soft_mask_follows_deepcopy` in `tests/test_yolo_models.py`.
+- **Files modified:** `src/common/pruning.py`, `tests/test_yolo_models.py`, `ARCHITECTURE.md`, `AGENTS.md`, `PLAN.md`, `EXPERIMENTS.md`, `src/README.md`, `PROGRESS.md` (`PROPOSAL_dynamics.md` left untouched).
+- **Tested:** `pytest tests/ --models yolov8n --imgsz 160` — 37 passed, 3 slow skipped.
+- **Next:** Lock dataset and target latency device; implement per-convolution LUT (`(in_ch, out_ch) -> ms`) in `src/common/lut.py` alongside hardware step profiling.
+
+---
+
 ## [2026-12-25] — Signals measured on YOLOv8n
 - **Author:** Alessio / Claude (Person B)
 - **Done:** `SignalCollector` and `trophic_support` in `src/dynamics/signals.py`, plus three scripts: `measure_signals.py`, `compare_with_ranking.py`, `layer_damage.py`. 6 tests on a tiny network with known answers.

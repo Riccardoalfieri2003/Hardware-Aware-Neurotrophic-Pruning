@@ -3,7 +3,7 @@
 This file defines the strict architectural, experimental, and collaboration rules for this repository (`bio-pruning-yolo`). All coding agents and human contributors must follow these rules.
 
 ## 1. Project Summary
-We are implementing **Hardware-Aware Neurotrophic Pruning** for YOLO (`YOLOv8n` for prototyping, `YOLOv8s` for main experiments). Channels (or `DepGraph` dependency groups) compete via Lotka-Volterra niche-overlap dynamics, where utility is EMA Taylor importance and metabolic cost is real hardware latency from a pairwise Lookup Table (LUT). An evolutionary algorithm (`NSGA-II` and 3-species Cooperative Co-evolution) evolves the parameters of the pruning rule under a Baldwinian paradigm.
+We are implementing **Hardware-Aware Neurotrophic Pruning** for YOLO (`YOLOv8n` for prototyping, `YOLOv8s` for main experiments). Channels (or `DepGraph` dependency groups) compete via Lotka-Volterra niche-overlap dynamics, where utility is EMA Taylor importance and metabolic cost is real hardware latency from a per-convolution Lookup Table (LUT). An evolutionary algorithm (`NSGA-II` and 3-species Cooperative Co-evolution) evolves the parameters of the pruning rule under a Baldwinian paradigm.
 
 ## 2. Hard Architectural & Code Rules
 1. **All logic lives in `.py` files under `src/` and `scripts/`.** Never write core algorithms, training loops, or evaluation logic inside Jupyter notebooks.

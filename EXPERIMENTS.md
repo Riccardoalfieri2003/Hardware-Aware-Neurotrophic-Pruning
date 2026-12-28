@@ -61,3 +61,4 @@ Reproduce with `scripts/measure_signals.py`, `scripts/compare_with_ranking.py` a
 | **D3** | Abstract metabolic cost | Budgeted Broadcast cost | | | | |
 | **D4** | Decaying rate | $d = 1$ (constant) | | | | |
 | **D5** | Co-evolution vs. NSGA-II | 3 species vs. single genome | | | | |
+| **Support** | Layer trophic support | $\gamma = 0$ (isolated layers) | | | | |

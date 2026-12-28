@@ -178,6 +178,10 @@ class _MaskHook:
         self.masks = masks
         self.group_id = group_id
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> "_MaskHook":
+        # Share the live mask dict so copied models (trainer get_model, EMA) stay in sync.
+        return _MaskHook(self.masks, self.group_id)
+
     def __call__(self, _mod: nn.Module, _inp: Any, out: torch.Tensor) -> torch.Tensor:
         m = self.masks[self.group_id]
         if m.device != out.device or m.dtype != out.dtype:

@@ -93,6 +93,18 @@ def test_soft_mask_equals_physical_pruning(prepared, group_map, mask, pruned, x)
     torch.testing.assert_close(predict(model, x), dense_out)  # hooks removed
 
 
+def test_soft_mask_follows_deepcopy(prepared, group_map, mask, pruned, x):
+    """Deep-copied models (e.g., trainer get_model and EMA) must see later mask updates."""
+    model = copy.deepcopy(prepared)
+    dense_out = predict(model, x)
+    with ChannelMaskHookManager(model, group_map) as mgr:
+        copied = copy.deepcopy(model)
+        mgr.update_all(mask)
+        copied_out = predict(copied, x)
+    assert not torch.allclose(copied_out, dense_out), "copied model stayed dense"
+    torch.testing.assert_close(copied_out, predict(pruned, x), rtol=1e-3, atol=1e-2)
+
+
 def test_physical_pruning_shrinks_model(prepared, group_map, mask, pruned, x):
     before = compute_model_stats(copy.deepcopy(prepared), x[:1])
     after = compute_model_stats(copy.deepcopy(pruned), x[:1])

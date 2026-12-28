@@ -24,55 +24,60 @@ bio-pruning-yolo/
 └── artifacts/               # Committed JSON/CSV tables (LUTs, group_map)
 ```
 
-## 2. Mathematical Formulation (Trophic Lotka-Volterra Dynamics)
-All updates occur per layer (or per `DepGraph` dependency group) every $S$ fine-tuning steps.
+## 2. Mathematical Formulation (Trophic Lotka-Volterra Dynamics — v2)
+All updates occur per layer (or per `DepGraph` dependency group) every $S$ fine-tuning steps. Cost acts on two clocks: during development each channel only feels its local tile cost, while full-network latency enters evolutionary fitness so evolution learns per-species metabolic pressure ($\kappa$ for `backbone`, `neck`, `head`).
 
-1. **Utility (Trophic Signal — Taylor EMA):**
+1. **Utility & Layer Trophic Support (Taylor EMA):**
    $$I_i \approx \left| \sum_{\text{positions}} \frac{\partial \mathcal{L}}{\partial a_i} \cdot a_i \right|$$
    $$u_i \leftarrow \beta \, u_i + (1 - \beta) \, I_i, \qquad \tilde{u}_i = \frac{u_i}{\text{mean}_{j \in \text{alive}}(u_j)}$$
+   Each layer (or `DepGraph` group) $L$ also receives a fixed trophic support factor $s_L$, equal to its mean Taylor importance divided by the geometric mean across all layers. $s_L$ is measured **once on the dense network**, so channel deaths in one layer do not shift support for other layers. Effective utility is $s_L^{\gamma} \, \tilde{u}_i$ (with $\gamma = 0$ recovering isolated per-layer ecosystems).
 
-2. **Niche Overlap (Activation Correlation):**
-   Let $\rho_{ij}$ be the EMA Pearson correlation between activations of channels $i$ and $j$:
-   $$\alpha_{ij} = \lambda \, |\rho_{ij}|^p \quad (i \neq j), \qquad \alpha_{ii} = 1$$
+2. **Niche Overlap (Bias-Corrected Activation Correlation):**
+   Let $\rho_{ij}$ be the EMA Pearson correlation between activations of channels $i$ and $j$, initialized at zero. At update $t \ge 1$, bias correction removes startup shrinkage:
+   $$\hat{\rho}_{ij} = \frac{\rho_{ij}}{1 - \beta^t}, \qquad \alpha_{ij} = \lambda \, |\hat{\rho}_{ij}|^p \quad (i \neq j), \qquad \alpha_{ii} = 1$$
+   Default starting selectivity is $p = 2$ (at $p = 1$, many weak correlations can collapse useful channels).
 
 3. **Shared Tile-Based Metabolic Cost ($m_i$):**
    - Sort alive channels by current abundance $N_i$ (descending).
    - Assign channels into tiles of size $T$ (measured in Gate 1, default working value $T = 16$).
-   - Each tile's latency cost is the marginal pairwise latency added to layer $l$ (output) and layer $l+1$ (input), read from the LUT.
-   - Each channel in a tile pays $\frac{\text{tile\_cost}}{\text{channels\_in\_tile}}$, normalized as a fraction of the layer-pair latency.
+   - Each tile's marginal latency cost is read from the LUT across the convolutions affected by the group, and split equally among the channels occupying that tile.
+   - `compute_tile_costs(..., normalize_by="alive")` returns $m_i$ normalized to sum to 1 over alive channels (0 for dead channels). Inside `src/dynamics/`, $m_i$ is multiplied by $n_{\text{alive}}$ so the **mean cost over alive channels is 1**, keeping $\kappa$ scale-invariant across layer widths (64–512 channels).
 
-4. **Growth Rate & Lotka-Volterra Update:**
-   $$r_i = \tilde{u}_i - \kappa \, m_i$$
+4. **Growth Rate & Ricker (Exponential) Lotka-Volterra Update:**
+   $$r_i = s_L^{\gamma} \, \tilde{u}_i - \kappa \, n_{\text{alive}} \, m_i$$
    $$\eta_t = \eta_0 \cdot d^{\lfloor t / S \rfloor}$$
-   $$N_i \leftarrow \max\left(N_i + \eta_t \, N_i \left(r_i - \sum_j \alpha_{ij} N_j\right), \, 10^{-6}\right)$$
+   $$N_i \leftarrow \max\left(N_i \exp\left[\eta_t \left(r_i - \sum_j \alpha_{ij} N_j\right)\right], \, 10^{-6}\right)$$
+   The exponential (Ricker) form guarantees $N_i > 0$ for any step size and prevents simultaneous layer-wide collapse.
 
 5. **Apoptosis (Soft Masking):**
    If $N_i < \theta$ for $k$ consecutive updates, channel $i$ is marked dead (masked to zero; $N_i = 0$ thereafter). Physical removal via `torch-pruning` occurs at the end of development.
 
-## 3. Genome Representation (~18 Genes)
-- **Per-species genes (5 genes $\times$ 3 species: `backbone`, `neck`, `head`):**
+## 3. Genome Representation (19 Genes)
+- **Per-species genes (5 genes $\times$ 3 species: `backbone`, `neck`, `head` = 15 genes):**
   - $\lambda \in [0, 2]$ (competition strength)
-  - $p \in [1, 4]$ (niche selectivity)
-  - $\kappa \ge 0$ (metabolic cost weight)
+  - $p \in [1, 4]$ (niche selectivity; default starting point $p = 2$)
+  - $\kappa \in [0, 0.5]$ (metabolic cost weight; upper bound reduced because $\kappa = 1$ nearly empties layers under mean-1 cost scaling)
   - $\theta \in [0, 0.5]$ (apoptosis threshold)
   - $k \in [1, 10]$ (consecutive steps below threshold, integer)
-- **Global genes (3 genes):**
+- **Global genes (4 genes):**
   - $\beta \in [0.8, 0.99]$ (EMA memory)
   - $\eta_0$ (initial step size)
   - $d \in (0, 1]$ (decay factor)
+  - $\gamma \ge 0$ (layer trophic support exponent; $\gamma = 0$ disables cross-layer support; upper bound to be refined from real YOLO $s_L$ spread)
 
 ## 4. Shared Interface Contracts (`src/common/`)
 
 ### `src/common/lut.py`
-```python
-class LatencyLUT:
-    def get_pair_latency(self, layer_id: str, out_ch: int, next_in_ch: int) -> float:
-        """Returns measured latency in milliseconds for the (layer_id, next) pair."""
-        ...
-```
-*Note: Must include a `MockStepLUT(tile_size=16)` subclass implementing the same interface so Person B can develop before real profiling finishes.*
-
-*The mock is `MockStepLatencyLUT(tile_step=16)` and implements the same interface, so Person B can develop before real profiling finishes. Also here: `compute_tile_costs(...)` ($m_i$), `save_lut` / `load_lut`.*
+- **Current contract (mock & interim):**
+  ```python
+  class LatencyLUT:
+      def get_pair_latency(self, layer_id: str, out_ch: int, next_in_ch: int | None = None) -> float:
+          """Returns latency in milliseconds for layer_id (mock or measured)."""
+          ...
+  ```
+  Includes `MockStepLatencyLUT(tile_step=16)` so Person B can develop before real profiling finishes, plus `compute_tile_costs(...)` ($m_i$, `normalize_by="alive"` — rescaled by $n_{\text{alive}}$ in `src/dynamics/`) and `save_lut` / `load_lut`.
+- **Agreed real-profiling design (per-convolution LUT):**
+  Real hardware LUTs (`artifacts/lut_<device>.json`) will be indexed per individual convolution as `(conv_name, in_ch, out_ch) -> ms` rather than per layer pair. This eliminates double-counting intermediate layers in `estimate_network_latency` and handles groups whose downstream convolutions receive concatenated inputs (27 of 59 groups in YOLOv8). Full-network latency is then a direct sum over convolutions, and a group's tile cost is aggregated over its involved convolutions.
 
 ### `src/common/depgraph.py`
 - `prepare_model(model)`: float copy of the dense detector with `C2f` replaced by `C2f_v2`. **Always start from this**, so module names match across group map, masks and pruning.
@@ -95,7 +100,7 @@ class LatencyLUT:
 
 ### `src/common/pruning.py`
 - **Mask format:** `PruningMask`, `group_id -> 1D bool numpy array` of shape `(num_channels,)`; `True` = alive, `False` = dead.
-- `ChannelMaskHookManager(model, group_map)`: soft masks for Phase 1. Zeroes the BatchNorm output of each member, so outputs equal those of the physically pruned network.
+- `ChannelMaskHookManager(model, group_map)`: soft masks for Phase 1. Zeroes the BatchNorm output of each member, so outputs equal those of the physically pruned network. `_MaskHook.__deepcopy__` shares the live mask dictionary across model copies, so `trainer_for(...).get_model()` and Ultralytics EMA copies stay synchronized with later `update_mask` / `update_all` calls.
 - `apply_physical_pruning(model, group_map, mask, example_inputs)`: permanent removal via `torch-pruning`.
 - `save_pruned_checkpoint` / `load_pruned_checkpoint`, `compute_model_stats`.
 

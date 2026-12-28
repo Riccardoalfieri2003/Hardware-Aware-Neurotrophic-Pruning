@@ -19,7 +19,7 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ---
 
 ## Phase 2 — Lookup Table & Core Dynamics
-- [ ] **[Person A]** Measure full pairwise-layer LUT (`artifacts/lut_<device>.json`) and validate against full-network timings.
+- [ ] **[Person A]** Measure per-convolution LUT (`artifacts/lut_<device>.json`, `(in_ch, out_ch) -> ms`) and validate against full-network timings.
 - [ ] **[Person A]** Implement engineering baselines: Dense YOLO, Uniform Taylor, Network Slimming, and FPGM.
 - [~] **[Person B]** Implement Lotka-Volterra trophic dynamics in `src/dynamics/` using the mock LUT.
 - [~] **[Person B]** Verify numerical stability (no NaNs on masked channels, alive-only normalization, apoptosis counter $\kappa$).
@@ -37,7 +37,7 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ## Phase 4 — Evolution & Search Baselines
 - [ ] **[Person A]** Tune Knapsack hyperparameters within the shared evaluation budget; finalize Phase 2 full fine-tuning script.
 - [ ] **[Person B]** Implement Baldwinian fast-fitness evaluator (short fine-tuning + Adaptive BN on `control` split + LUT latency).
-- [ ] **[Person B]** Run full-genome `NSGA-II` (~18 genes) and measure real GPU hours per generation.
+- [ ] **[Person B]** Run full-genome `NSGA-II` (19 genes) and measure real GPU hours per generation.
 - [ ] **[Person B]** Run `GA-on-widths` (ECP-style) baseline under the exact same evaluation budget.
 - [ ] **[Sync]** Verify compute budget; adjust fitness levers (control images / steps / pop size) if needed.
 
@@ -46,7 +46,7 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ## Phase 5 — Co-Evolution & Ablations
 - [ ] **[Person A]** Begin Phase 2 full fine-tuning and export on baseline Pareto points.
 - [ ] **[Person B]** Run 3-species Cooperative Co-evolution (`backbone`, `neck`, `head`) under the same evaluation budget (D5).
-- [ ] **[Person B]** Run ablations: $\lambda = 0$ (D2a), $p=1$ vs. $p=2$ and weight vs. activation similarity (D2b), $\kappa = 0$ (D3), $d = 1$ (D4), and abstract metabolic cost (Budgeted Broadcast).
+- [ ] **[Person B]** Run ablations: $\lambda = 0$ (D2a), $p=1$ vs. $p=2$ and weight vs. activation similarity (D2b), $\kappa = 0$ (D3), $d = 1$ (D4), $\gamma = 0$ (no layer trophic support), and abstract metabolic cost (Budgeted Broadcast).
 - [ ] **[Sync]** Person B hands over final Pareto-front genomes and pruned masks.
 
 ---
@@ -62,4 +62,4 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ## Phase 7 — Report & Presentation
 - [ ] **[Person A]** Draft hardware, LUT, engineering baselines, benchmarking, and tile-alignment (D3) sections.
 - [ ] **[Person B]** Draft biology, Lotka-Volterra math, evolution/co-evolution, and D0/D2/D4/D5 sections.
-- [ ] **[Both]** Co-write honest discussion of D1, limitations, and presentation slides.
+- [ ] **[Both]** Co-write honest discussion of D1, limitations, and presentation slides.
