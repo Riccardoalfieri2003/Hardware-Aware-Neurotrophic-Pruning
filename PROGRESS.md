@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-29] — Group map ready for the per-convolution LUT; alignment measured
+- **Author:** Alessio / Claude (Person B)
+- **Done:** `DepGraphGroupMap.conv_widths()` in `src/common/depgraph.py` (shared file, additions only), `scripts/export_group_map.py`, group maps of YOLOv8n and YOLOv8s for 20 classes in `artifacts/`, `scripts/measure_alignment.py` (needs `src/hardware/` from branch `Riccardo`). `PROPOSAL_dynamics.md` translated: the repository is now in English only.
+- **Found:** on CPU with ONNX Runtime the step is 8, and misaligned widths are slower than larger aligned ones: one channel less in every group makes YOLOv8n 1.30x slower than dense. Numbers in `EXPERIMENTS.md`, section 0.
+- **Tested:** fast tests on CPU; predicted widths equal those of the really pruned YOLOv8n and YOLOv8s. Three tests of `tests/test_yolo_models.py` fail on an RTX 4060 with real weights because of TF32 precision.
+- **Next:** Riccardo to answer the points at the end of `NOTE_phase1.md`; Person B needs the dataset for Test D0.
+
+---
+
 ## [2026-12-28] — Phase 1 runtime pipeline & CPU step sweeps (ONNX Runtime + OpenVINO)
 - **Author:** Riccardo / Gemini (Person A, branch `Riccardo`)
 - **Done:** Built `src/hardware/` (`runtime.py`, `steps.py`) with ONNX Runtime, OpenVINO, and TensorRT FP16 backends, `scripts/profile_steps.py`, thin Colab TensorRT launcher `notebooks/profile_steps_colab.ipynb`, and 8 unit tests in `tests/test_hardware.py`.
@@ -41,7 +50,7 @@
 
 ## [2026-12-25] — Proposal for the dynamics, version 2 (awaiting Riccardo)
 - **Author:** Alessio / Claude (Person B: `src/dynamics/`, `src/evolution/`; Riccardo is Person A)
-- **Done:** Wrote `PROPOSAL_dynamics.md` (in Italian): rescaled local cost, layer trophic support with a new gene gamma, exponential update, bias-corrected correlations, p = 2 as starting point. Checked on synthetic data only (`scripts/sim_dynamics_proposal.py`), not on YOLO.
+- **Done:** Wrote `PROPOSAL_dynamics.md`: rescaled local cost, layer trophic support with a new gene gamma, exponential update, bias-corrected correlations, p = 2 as starting point. Checked on synthetic data only (`scripts/sim_dynamics_proposal.py`), not on YOLO.
 - **Tested:** Riccardo's fast tests pass with random weights on CPU, and on an RTX 4060 except `test_pruning_one_group_at_a_time`, not run there. Slow tests not run.
 - **Open bug:** soft masks do not follow `deepcopy`, so the model built by `trainer_for` and the EMA copy stay dense without any error. Fix suggested in the proposal, not applied.
 - **Next:** Riccardo to answer the three questions at the top of the proposal; Person B starts `src/dynamics/`.

@@ -81,22 +81,25 @@ All updates occur per layer (or per `DepGraph` dependency group) every $S$ fine-
 
 ### `src/common/depgraph.py`
 - `prepare_model(model)`: float copy of the dense detector with `C2f` replaced by `C2f_v2`. **Always start from this**, so module names match across group map, masks and pruning.
-- `build_depgraph(model, example_inputs) -> (DepGraphGroupMap, dg)`; `save_group_map` / `load_group_map` (e.g. `artifacts/group_map.json`):
+- `build_depgraph(model, example_inputs) -> (DepGraphGroupMap, dg)`; `save_group_map` / `load_group_map` (files `artifacts/group_map_<model>_nc<classes>.json`, written by `scripts/export_group_map.py`):
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
+  "dense_conv_widths": {"model.4.cv1.conv": [64, 32]},
   "groups": [
     {
       "group_id": "model.4.cv1.conv",
       "partition": "backbone",
       "num_channels": 32,
       "member_names": ["model.4.cv1.conv", "model.4.m.0.cv2.conv", "model.4.m.1.cv2.conv"],
-      "next_layer_names": ["model.4.m.0.cv1.conv", "model.4.m.1.cv1.conv", "model.4.cv2.conv"]
+      "next_layer_names": ["model.4.m.0.cv1.conv", "model.4.m.1.cv1.conv", "model.4.cv2.conv"],
+      "inputs_per_channel": {"model.4.m.0.cv1.conv": 1, "model.4.m.1.cv1.conv": 1, "model.4.cv2.conv": 2}
     }
   ]
 }
 ```
 (abridged). `group_id` is the group's first layer in model order. The map depends on model size **and class count** (the head widths change), so build it on the dense model already adapted to the dataset.
+- `group_map.conv_widths(mask.alive_counts()) -> {conv_name: (in_ch, out_ch)}`: widths of every convolution of the pruned network without building it, i.e. the keys of the per-convolution LUT. `inputs_per_channel` is needed because a group can enter the same concatenation more than once.
 
 ### `src/common/pruning.py`
 - **Mask format:** `PruningMask`, `group_id -> 1D bool numpy array` of shape `(num_channels,)`; `True` = alive, `False` = dead.

@@ -117,6 +117,18 @@ def test_physical_pruning_shrinks_model(prepared, group_map, mask, pruned, x):
             assert modules[name].out_channels == int(mask.masks[g.group_id].sum()), name
 
 
+def test_group_map_predicts_the_width_of_every_conv(prepared, group_map, mask, pruned, tmp_path):
+    """The per-convolution LUT is read at these widths, without building the pruned network."""
+    def real(model):
+        return {n: (m.in_channels, m.out_channels) for n, m in model.named_modules() if isinstance(m, torch.nn.Conv2d)}
+
+    loaded = load_group_map(save_group_map(group_map, tmp_path / "group_map.json"))
+    assert loaded.conv_widths({}) == real(prepared)
+    assert loaded.conv_widths(mask.alive_counts()) == real(pruned)
+    with pytest.raises(KeyError):
+        loaded.conv_widths({"no such group": 1})
+
+
 @pytest.mark.parametrize("partition", ["backbone", "neck", "head"])
 def test_pruning_one_group_at_a_time(prepared, group_map, x, partition):
     """Covers residual, concat and detection-head dependencies separately."""
