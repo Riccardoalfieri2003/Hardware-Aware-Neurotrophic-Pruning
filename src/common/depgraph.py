@@ -231,6 +231,9 @@ class GroupInfo:
     member_names: list[str] = field(default_factory=list)
     next_layer_names: list[str] = field(default_factory=list)
     is_prunable: bool = True
+    # Inputs that each downstream layer loses per dead channel: 2 when the group enters
+    # the same concatenation twice (C2f blocks with a residual connection), otherwise 1.
+    inputs_per_channel: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -247,6 +250,7 @@ class GroupInfo:
             member_names=[str(x) for x in data.get("member_names", [])],
             next_layer_names=[str(x) for x in data.get("next_layer_names", [])],
             is_prunable=bool(data.get("is_prunable", True)),
+            inputs_per_channel={str(k): int(v) for k, v in data.get("inputs_per_channel", {}).items()},
         )
 
 
@@ -257,6 +261,8 @@ class DepGraphGroupMap:
     groups: list[GroupInfo]
     ignored_layer_names: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Every Conv2d of the dense model -> (in_channels, out_channels)
+    dense_conv_widths: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.group_by_id: dict[str, GroupInfo] = {g.group_id: g for g in self.groups}
@@ -279,6 +285,31 @@ class DepGraphGroupMap:
     def get(self, group_id: str) -> GroupInfo:
         return self.group_by_id[group_id]
 
+    def conv_widths(self, alive_counts: Mapping[str, int]) -> dict[str, tuple[int, int]]:
+        """(in_channels, out_channels) of every Conv2d once each group keeps `alive_counts` channels.
+
+        Groups missing from `alive_counts` stay dense. These are the widths of the physically
+        pruned network, e.g. to look up a per-convolution latency table without building it:
+        `group_map.conv_widths(mask.alive_counts())`.
+        """
+        if not self.dense_conv_widths:
+            raise ValueError("This group map has no dense_conv_widths: rebuild it with build_depgraph().")
+        unknown = set(alive_counts) - set(self.group_by_id)
+        if unknown:
+            raise KeyError(f"Unknown group_ids: {sorted(unknown)[:5]}")
+        widths = {name: list(w) for name, w in self.dense_conv_widths.items()}
+        for gid, alive in alive_counts.items():
+            g = self.group_by_id[gid]
+            if not 0 <= alive <= g.num_channels:
+                raise ValueError(f"'{gid}' has {g.num_channels} channels, cannot keep {alive}.")
+            for name in g.member_names:
+                if name in widths:
+                    widths[name][1] = int(alive)
+            for name, inputs in g.inputs_per_channel.items():
+                if name in widths:
+                    widths[name][0] -= inputs * (g.num_channels - int(alive))
+        return {name: (w[0], w[1]) for name, w in widths.items()}
+
     def summary(self) -> dict[str, Any]:
         return {
             "num_groups": len(self.groups),
@@ -289,9 +320,10 @@ class DepGraphGroupMap:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "metadata": dict(self.metadata),
             "ignored_layer_names": list(self.ignored_layer_names),
+            "dense_conv_widths": {name: list(w) for name, w in self.dense_conv_widths.items()},
             "groups": [g.to_dict() for g in self.groups],
         }
 
@@ -301,6 +333,7 @@ class DepGraphGroupMap:
             groups=[GroupInfo.from_dict(item) for item in data["groups"]],
             ignored_layer_names=[str(x) for x in data.get("ignored_layer_names", [])],
             metadata=dict(data.get("metadata", {})),
+            dense_conv_widths={str(k): (int(v[0]), int(v[1])) for k, v in data.get("dense_conv_widths", {}).items()},
         )
 
 
@@ -316,28 +349,28 @@ def _module_channels(mod: nn.Module) -> tuple[int, int]:
 def _extract_group_members_and_consumers(
     tp_group: Any,
     module_to_name: Mapping[int, str],
-) -> tuple[list[str], list[str]]:
-    """Separate out-channel members (same feature space) from downstream in-channel consumers."""
-    members: list[str] = []
-    consumers: list[str] = []
-    seen_m: set[str] = set()
-    seen_c: set[str] = set()
+) -> tuple[list[str], dict[str, int]]:
+    """Separate out-channel members (same feature space) from downstream in-channel consumers.
 
-    for dep, _idxs in tp_group:
+    Consumers map to the number of their input channels fed by this group.
+    """
+    members: list[str] = []
+    fed_inputs: dict[str, set[int]] = {}
+    seen_m: set[str] = set()
+
+    for dep, idxs in tp_group:
         mod = dep.target.module
         name = module_to_name.get(id(mod))
         if name is None:
             continue
         handler_name = getattr(dep.handler, "__name__", "").lower()
         if "in_channel" in handler_name and isinstance(mod, (nn.Conv2d, nn.Linear)):
-            if name not in seen_c:
-                seen_c.add(name)
-                consumers.append(name)
+            fed_inputs.setdefault(name, set()).update(int(i) for i in idxs)
         elif "out_channel" in handler_name and isinstance(mod, (nn.Conv2d, nn.Linear)):
             if name not in seen_m:
                 seen_m.add(name)
                 members.append(name)
-    return members, consumers
+    return members, {name: len(channels) for name, channels in fed_inputs.items()}
 
 
 def prepare_model(model: nn.Module) -> nn.Module:
@@ -420,7 +453,8 @@ def build_depgraph(
         root_mod = tp_group[0][0].target.module
         root_name = module_to_name[id(root_mod)]
         out_ch, in_ch = _module_channels(root_mod)
-        members, consumers = _extract_group_members_and_consumers(tp_group, module_to_name)
+        members, fed_inputs = _extract_group_members_and_consumers(tp_group, module_to_name)
+        consumers = list(fed_inputs)
         if root_name not in members:
             members.append(root_name)
         members.sort(key=order.__getitem__)
@@ -439,6 +473,7 @@ def build_depgraph(
                 member_names=members,
                 next_layer_names=consumers,
                 is_prunable=True,
+                inputs_per_channel={name: fed_inputs[name] // out_ch for name in consumers},
             )
         )
     group_infos.sort(key=lambda g: order[g.root_name])
@@ -452,6 +487,11 @@ def build_depgraph(
             "backbone_end": b_end,
             "head_start": h_start,
             "example_input_shape": list(example_inputs.shape),
+        },
+        dense_conv_widths={
+            name: (int(m.in_channels), int(m.out_channels))
+            for name, m in det_model.named_modules()
+            if isinstance(m, nn.Conv2d)
         },
     )
     return group_map, dg

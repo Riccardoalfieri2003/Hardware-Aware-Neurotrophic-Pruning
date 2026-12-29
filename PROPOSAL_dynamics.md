@@ -1,121 +1,121 @@
-# Proposta: dinamica trofica, versione 2
+# Proposal: trophic dynamics, version 2
 
-**Da:** Alessio e Claude (Person B) · **Per:** Riccardo e il suo agent (Person A) · **Data:** 2026-12-25
-**Stato:** in discussione. Aggiornata dopo il tuo commit `70055a0`, che ha già risolto il crash di `C2f_v2` e le maschere. Non modifica `ARCHITECTURE.md` né `src/common/`.
+**From:** Alessio and Claude (Person B) · **To:** Riccardo and his agent (Person A) · **Date:** 2026-12-25
+**Status:** accepted by Riccardo on 2026-12-28 (commit `44ad4b3`). The text below is the proposal as it was written on 2026-12-25, after commit `70055a0`, translated from Italian. The current contracts are in `ARCHITECTURE.md`.
 
-## Cosa ti chiediamo
-1. **Latenza (tua area):** va bene una LUT per singola convoluzione, `(in, out) → ms`? Risolverebbe il doppio conteggio che hai segnalato in `PROGRESS.md`.
-2. **Maschere (`src/common/pruning.py`):** va bene se facciamo in modo che seguano le copie del modello? Oggi il trainer può addestrare una rete densa senza dare errori (dettagli sotto).
-3. **Equazioni:** vedi qualcosa che non torna? Il codice sta in `src/dynamics/`, quindi intanto cominciamo a scriverlo.
+## What we ask you
+1. **Latency (your area):** is a LUT per single convolution, `(in, out) → ms`, fine with you? It would solve the double counting you reported in `PROGRESS.md`.
+2. **Masks (`src/common/pruning.py`):** is it fine if we make them follow the copies of the model? Today the trainer can train a dense network without any error (details below).
+3. **Equations:** do you see anything wrong? The code lives in `src/dynamics/`, so we are starting to write it in the meantime.
 
-## L'idea
-Ogni termine dell'equazione deve avere un significato biologico. Da qui vengono due scelte:
+## The idea
+Every term of the equation must have a biological meaning. Two choices follow:
 
-- **Il costo agisce su due orologi.** Durante lo sviluppo un canale sente solo il costo locale, cioè il suo posto nei tile del layer. La latenza dell'intera rete entra nella fitness: è l'evoluzione a scoprire dove conviene potare di più, con un κ diverso per backbone, neck e head.
-- **I layer importanti ricevono più sostegno.** Nello sviluppo è il bersaglio a sostenere i neuroni, e un bersaglio più grande ne fa sopravvivere di più. Per noi il sostegno è il segnale di Taylor. Oggi lo dividiamo per la media del layer e perdiamo l'informazione su quanto quel layer conta.
+- **Cost acts on two clocks.** During development a channel only feels its local cost, i.e. its place in the tiles of the layer. The latency of the whole network enters the fitness: evolution finds out where pruning more is worth it, with a different κ for backbone, neck and head.
+- **Important layers receive more support.** In development it is the target that supports the neurons, and a larger target lets more of them survive. For us the support is the Taylor signal. Today we divide it by the layer mean and lose the information on how much that layer matters.
 
-Protetto non vuol dire intoccabile: anche in un layer importante, di due doppioni ne deve restare uno.
+Protected does not mean untouchable: even in an important layer, only one of two duplicates should remain.
 
-## Cosa cambia
+## What changes
 
-| | Oggi | Proposta | Perché |
+| | Today | Proposal | Why |
 |---|---|---|---|
-| **Costo** | la somma sui canali vivi è 1 | la media sui canali vivi è 1 | oggi il costo medio è 1/n: con 256 canali κ non ha quasi effetto |
-| **Utilità** | `ũ_i` | `s_L^γ · ũ_i` | conserva una parte dell'importanza del layer |
-| **Aggiornamento** | `N + ηN(r − αN)` | `N · exp(η(r − αN))` | oggi N può diventare negativo per tutti i canali insieme; la nuova forma è nota in ecologia (modello di Ricker) |
-| **Correlazioni** | media mobile che parte da zero | divisa per `1 − β^t` | con β = 0,99, dopo 30 aggiornamenti si vede solo il 26% della correlazione |
-| **Punto di partenza** | p non fissato | p = 2 | con p = 1 tante correlazioni deboli schiacciano anche i canali utili |
+| **Cost** | the sum over alive channels is 1 | the mean over alive channels is 1 | today the mean cost is 1/n: with 256 channels κ has almost no effect |
+| **Utility** | `ũ_i` | `s_L^γ · ũ_i` | keeps part of the importance of the layer |
+| **Update** | `N + ηN(r − αN)` | `N · exp(η(r − αN))` | today N can become negative for all channels at once; the new form is known in ecology (Ricker model) |
+| **Correlations** | moving average starting from zero | divided by `1 − β^t` | with β = 0.99, after 30 updates only 26% of the correlation is visible |
+| **Starting point** | p not fixed | p = 2 | with p = 1 many weak correlations crush useful channels too |
 
-### Equazioni complete
+### Full equations
 
 $$\hat\rho_{ij} = \frac{\rho_{ij}}{1-\beta^t}, \qquad \alpha_{ij} = \lambda\,|\hat\rho_{ij}|^p \;(i \neq j), \qquad \alpha_{ii} = 1$$
 
-$$r_i = s_L^{\gamma}\,\tilde u_i - \kappa\, n_{\text{vivi}}\, m_i$$
+$$r_i = s_L^{\gamma}\,\tilde u_i - \kappa\, n_{\text{alive}}\, m_i$$
 
 $$N_i \leftarrow \max\left(N_i \exp\left[\eta_t\left(r_i - \sum_j \alpha_{ij} N_j\right)\right],\; 10^{-6}\right)$$
 
-- `m_i` è il costo calcolato oggi da `compute_tile_costs` con `normalize_by="alive"`. La moltiplicazione per `n_vivi` avviene in `src/dynamics/`, quindi la funzione comune e il suo test restano come sono.
-- `s_L` è il sostegno del layer (o gruppo DepGraph): la sua importanza di Taylor media, divisa per la media geometrica di tutti i layer. Si misura **una volta sola sulla rete densa**, così le morti in un layer non tolgono sostegno agli altri.
-- `γ` è un nuovo gene globale, quindi i geni passano da 18 a 19. Con `γ = 0` ogni layer è un ecosistema separato, come nel manuale.
-- La regola di morte (θ e k) non cambia.
+- `m_i` is the cost computed today by `compute_tile_costs` with `normalize_by="alive"`. The multiplication by `n_alive` happens in `src/dynamics/`, so the shared function and its test stay as they are.
+- `s_L` is the support of the layer (or DepGraph group): its mean Taylor importance divided by the geometric mean over all layers. It is measured **only once, on the dense network**, so deaths in one layer do not take support away from the others.
+- `γ` is a new global gene, so the genes go from 18 to 19. With `γ = 0` every layer is a separate ecosystem, as in the manual.
+- The death rule (θ and k) does not change.
 
-## Cosa abbiamo verificato
-Solo simulazioni: attivazioni e utilità sintetiche, `MockStepLatencyLUT`, 20 seed. **Mostrano come si comportano le equazioni, non cosa succederà su YOLO.** Se non indicato diversamente: λ = 1, p = 2, η₀ = 0,3, 60 aggiornamenti. I sopravvissuti sono mediane.
+## What we checked
+Simulations only: synthetic activations and utilities, `MockStepLatencyLUT`, 20 seeds. **They show how the equations behave, not what will happen on YOLO.** Unless stated otherwise: λ = 1, p = 2, η₀ = 0.3, 60 updates. Survivors are medians.
 
-**Costo, layer da 256 canali**
+**Cost, layer with 256 channels**
 
-| κ | Sopravvissuti oggi | Sopravvissuti con la proposta |
+| κ | Survivors today | Survivors with the proposal |
 |---:|---:|---:|
 | 0 | 104 | 104 |
-| 0,1 | 104 | 92 |
-| 0,25 | 104 | 76 |
-| 0,5 | 104 | 48 |
+| 0.1 | 104 | 92 |
+| 0.25 | 104 | 76 |
+| 0.5 | 104 | 48 |
 | 1 | 104 | 14 |
 
-- Con κ tra 0,1 e 0,5, su layer da 64, 128 e 256 canali, le larghezze finali multiple di 16 passano da 9 su 180 a 64 su 180. L'allineamento aumenta, ma non è garantito.
-- Con κ = 1 i layer quasi si svuotano. L'intervallo di κ andrebbe quindi ridotto a circa 0–0,5.
+- With κ between 0.1 and 0.5, on layers with 64, 128 and 256 channels, final widths that are multiples of 16 go from 9 out of 180 to 64 out of 180. Alignment improves, but it is not guaranteed.
+- With κ = 1 the layers almost empty out. The range of κ should therefore be reduced to about 0–0.5.
 
-**Aggiornamento, 256 canali, κ = 0,25**
+**Update, 256 channels, κ = 0.25**
 
-| Caso | Quota massima del layer che muore in un solo aggiornamento (mediana) |
+| Case | Largest share of the layer that dies in a single update (median) |
 |---|---:|
-| p = 1, η₀ = 0,1, formula attuale | 100% (layer svuotato in 20 prove su 20) |
-| p = 1, η₀ = 0,1, esponenziale | 52% |
-| p = 2, formula attuale | 68% |
-| p = 2, esponenziale | 10% |
+| p = 1, η₀ = 0.1, current formula | 100% (layer emptied in 20 runs out of 20) |
+| p = 1, η₀ = 0.1, exponential | 52% |
+| p = 2, current formula | 68% |
+| p = 2, exponential | 10% |
 
-L'esponenziale da solo non basta: con p = 1 e η₀ = 0,3 svuota comunque il layer in 5 prove su 20.
+The exponential alone is not enough: with p = 1 and η₀ = 0.3 it still empties the layer in 5 runs out of 20.
 
-**Correzione di β, 256 canali, κ = 0, 30 aggiornamenti:** con β = 0,99 oggi non muore nessun canale. Con la correzione ne restano 116, gli stessi che si ottengono con β = 0,8.
+**β correction, 256 channels, κ = 0, 30 updates:** with β = 0.99 no channel dies today. With the correction 116 remain, the same as with β = 0.8.
 
-**Sostegno, 128 canali con 10 coppie di doppioni, κ = 0,25**
+**Support, 128 channels with 10 pairs of duplicates, κ = 0.25**
 
-| Sostegno del layer | γ = 0 | γ = 0,5 | γ = 1 |
+| Support of the layer | γ = 0 | γ = 0.5 | γ = 1 |
 |---:|---:|---:|---:|
-| 0,25 (poco importante) | 60 | 35 | 6 |
+| 0.25 (not very important) | 60 | 35 | 6 |
 | 1 | 60 | 60 | 60 |
-| 4 (molto importante) | 60 | 66 | 76 |
+| 4 (very important) | 60 | 66 | 76 |
 
-In nessuna prova sono sopravvissuti entrambi i doppioni di una coppia, nemmeno nei layer più sostenuti. Con γ = 1, però, i layer poco importanti quasi spariscono.
+In no run did both duplicates of a pair survive, not even in the most supported layers. With γ = 1, however, the least important layers almost disappear.
 
-## Cosa non sappiamo ancora
-- **Quanto varia `s_L` su YOLO.** Se tra un layer e l'altro cambia di 100 volte, anche γ = 0,5 può svuotare dei layer. Lo misureremo prima di fissare l'intervallo di γ.
-- **Quanto deve valere κ** con la LUT vera, che potrebbe non avere scalini regolari.
-- **Se la distinzione in 3 specie basta:** l'evoluzione non può distinguere i layer cari dentro la stessa zona.
-- **Le fonti biologiche** su sostegno del bersaglio e costo energetico sono da citare e ricontrollare prima del report.
+## What we do not know yet
+- **How much `s_L` varies on YOLO.** If it changes 100-fold from one layer to another, even γ = 0.5 can empty some layers. We will measure it before fixing the range of γ.
+- **How large κ must be** with the real LUT, which may not have regular steps.
+- **Whether 3 species are enough:** evolution cannot tell apart the expensive layers within the same zone.
+- **The biological sources** on target support and energy cost must be cited and double-checked before the report.
 
-## Dettagli per `src/common/`
+## Details for `src/common/`
 
-### Le maschere non seguono le copie del modello
-`_MaskHook` tiene un riferimento al dizionario delle maschere. Quando il modello viene copiato con `deepcopy`, si copia anche il dizionario, e `update_mask` continua ad agire solo su quello originale. Con il trainer succede due volte: in `trainer_for(...).get_model` e nella copia EMA.
+### Masks do not follow the copies of the model
+`_MaskHook` keeps a reference to the mask dictionary. When the model is copied with `deepcopy`, the dictionary is copied too, and `update_mask` keeps acting only on the original one. With the trainer this happens twice: in `trainer_for(...).get_model` and in the EMA copy.
 
-| Modello, con maschere aggiornate dopo la copia | Segue le maschere? |
+| Model, with masks updated after the copy | Follows the masks? |
 |---|---|
-| quello a cui sono state agganciate | sì |
-| copia creata da `get_model` | no, resta denso |
-| copia EMA | no, resta densa |
+| the one they were attached to | yes |
+| copy created by `get_model` | no, stays dense |
+| EMA copy | no, stays dense |
 
-Agganciare le maschere dopo `get_model` risolve il secondo caso, ma non l'EMA, che è il modello usato per la validazione. Questa aggiunta a `_MaskHook` li risolve entrambi nella nostra prova (v8n, pesi casuali, CPU):
+Attaching the masks after `get_model` fixes the second case, but not the EMA, which is the model used for validation. This addition to `_MaskHook` fixes both in our test (v8n, random weights, CPU):
 
 ```python
 def __deepcopy__(self, memo):
-    return _MaskHook(self.masks, self.group_id)  # le copie condividono le maschere
+    return _MaskHook(self.masks, self.group_id)  # copies share the masks
 ```
 
 ### LUT
-`estimate_network_latency` somma latenze di coppia, quindi conta due volte i layer intermedi. Inoltre in 27 gruppi su 59 almeno un layer successivo riceve una concatenazione, e la sua larghezza d'ingresso non è quella del gruppo. Con una LUT per convoluzione la latenza della rete è una semplice somma, e il costo di un tile si ricava dalle convoluzioni coinvolte.
+`estimate_network_latency` sums pair latencies, so it counts intermediate layers twice. Moreover, in 27 groups out of 59 at least one downstream layer receives a concatenation, and its input width is not that of the group. With a LUT per convolution the network latency is a plain sum, and the cost of a tile is obtained from the convolutions involved.
 
-### I tuoi test
-Li abbiamo eseguiti con torch 2.7.1 e pesi casuali al posto di quelli pre-addestrati. I test veloci passano su CPU, per v8n e v8s. Su GPU (RTX 4060 Laptop) passano anche, ma lì non abbiamo eseguito `test_pruning_one_group_at_a_time`. I test lenti non li abbiamo eseguiti.
+### Your tests
+We ran them with torch 2.7.1 and random weights instead of the pretrained ones. The fast tests pass on CPU, for v8n and v8s. They also pass on GPU (RTX 4060 Laptop), but there we did not run `test_pruning_one_group_at_a_time`. We did not run the slow tests.
 
-## Prossimi passi
-1. Noi scriviamo le equazioni in `src/dynamics/` con la LUT finta, poi misuriamo `s_L` su YOLO pre-addestrato.
-2. Dopo il tuo sì, correggiamo le maschere e aggiungiamo un test.
-3. Aggiorniamo insieme `ARCHITECTURE.md` (sezioni 2, 3 e 4).
-4. Aggiungiamo `γ = 0` alle ablazioni, per capire se il sostegno ai layer serve davvero.
+## Next steps
+1. We write the equations in `src/dynamics/` with the mock LUT, then measure `s_L` on a pretrained YOLO.
+2. After your yes, we fix the masks and add a test.
+3. We update `ARCHITECTURE.md` together (sections 2, 3 and 4).
+4. We add `γ = 0` to the ablations, to find out whether layer support is really useful.
 
-## Come rifare i numeri
-Servono `numpy` e `torch`.
+## How to reproduce the numbers
+`numpy` and `torch` are needed.
 
 ```bash
 python scripts/sim_dynamics_proposal.py kappa

@@ -28,6 +28,21 @@ YOLOv8n COCO weights, coco128 (images the network was trained on), 640 px, mock 
 
 Reproduce with `scripts/measure_signals.py`, `scripts/compare_with_ranking.py` and `scripts/layer_damage.py`.
 
+### Alignment and whole-network latency (Gate 1)
+YOLOv8n, 20 classes, 640 px, batch 1, random weights, ONNX Runtime on CPU (i7-13620H, 4 threads). Median over 14 rounds of the latency divided by that of the dense network in the same round. The computer was also running another program. A second run agreed within 0.04.
+
+| Channels kept in every group | Params (M) | Latency vs dense |
+| :--- | :---: | :---: |
+| all | 3.01 | 1.00 |
+| all but 1 | 2.95 | 1.30 |
+| all but 4 | 2.77 | 1.08 |
+| all but 8 | 2.54 | 0.83 |
+| 3/4, rounded up to a multiple of 8 | 1.70 | 0.74 |
+| same, +1 | 1.75 | 0.97 |
+| same, -1 | 1.66 | 0.89 |
+
+Reproduce with `scripts/measure_alignment.py` (needs `src/hardware/` from branch `Riccardo`).
+
 ---
 
 ## 1. Gate 2 — Test D0 (Single-Layer / Manual Dynamics vs. Greedy)

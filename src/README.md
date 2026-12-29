@@ -7,7 +7,7 @@
    * **`save_lut` / `load_lut`:** Human-readable JSON round-trip with hardware/runtime metadata (`device_name`, `runtime`, `precision`, `tile_step`, `unit="ms"`).
 
 
-* **`src/common/depgraph.py`**: `prepare_model` (dense model with `C2f` -> `C2f_v2`), `build_depgraph` / `DepGraphGroupMap` (groups tagged `backbone` / `neck` / `head`, JSON save/load). The final `Detect` convs and DFL are never pruned.
+* **`src/common/depgraph.py`**: `prepare_model` (dense model with `C2f` -> `C2f_v2`), `build_depgraph` / `DepGraphGroupMap` (groups tagged `backbone` / `neck` / `head`, JSON save/load). `conv_widths(alive_counts)` gives `(in_ch, out_ch)` of every convolution once pruned, for the per-convolution LUT. The final `Detect` convs and DFL are never pruned.
 
 * **`src/common/pruning.py`**: `PruningMask` (`True` = keep), `ChannelMaskHookManager` (soft masks that stay synchronized across `deepcopy`, e.g., trainer and EMA copies), `apply_physical_pruning`, model stats, checkpoint I/O.
 
