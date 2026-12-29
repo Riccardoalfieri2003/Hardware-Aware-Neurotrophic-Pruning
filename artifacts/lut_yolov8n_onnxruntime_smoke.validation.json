@@ -1,0 +1,47 @@
+{
+  "pearson_r": 0.9200562529727416,
+  "spearman_rho": 0.942857142857143,
+  "mape": 0.22493528530290544,
+  "linear_fit": {
+    "slope": 0.5635598960895472,
+    "intercept_ms": 1.0894687593125019
+  },
+  "cases": [
+    {
+      "name": "dense",
+      "lut_ms": 4.537567123770714,
+      "real_ms": 3.85492998175323,
+      "ratio_real_over_lut": 0.8495587782180921
+    },
+    {
+      "name": "uniform_75_aligned",
+      "lut_ms": 4.537567123770714,
+      "real_ms": 3.4083549515344203,
+      "ratio_real_over_lut": 0.751141494674371
+    },
+    {
+      "name": "uniform_75_plus1",
+      "lut_ms": 5.413057585246861,
+      "real_ms": 4.1062751319259405,
+      "ratio_real_over_lut": 0.7585870032340835
+    },
+    {
+      "name": "uniform_50_aligned",
+      "lut_ms": 1.9896804355084896,
+      "real_ms": 1.7304749926552176,
+      "ratio_real_over_lut": 0.8697250883974097
+    },
+    {
+      "name": "uniform_50_minus1",
+      "lut_ms": 2.1297708619385958,
+      "real_ms": 2.761940029449761,
+      "ratio_real_over_lut": 1.296824967797588
+    },
+    {
+      "name": "random_mixed",
+      "lut_ms": 3.7423281697556376,
+      "real_ms": 3.270384971983731,
+      "ratio_real_over_lut": 0.8738904830458193
+    }
+  ]
+}

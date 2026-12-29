@@ -11,6 +11,7 @@ from src.hardware import (
     ConvSpec,
     ONNXRuntimeBackend,
     TensorRTBackend,
+    build_channel_grid,
     build_conv_block,
     detect_latency_steps,
     export_module_to_onnx,
@@ -112,3 +113,11 @@ def test_tensorrt_backend_raises_cleanly_without_cuda():
     if not torch.cuda.is_available():
         with pytest.raises((RuntimeError, ImportError)):
             TensorRTBackend()
+
+
+def test_build_channel_grid_includes_aligned_and_misaligned():
+    grid = build_channel_grid(64, tile_step=8, include_misaligned=True, max_aligned_points=8)
+    assert grid == sorted(set(grid))
+    assert 8 in grid and 64 in grid
+    assert any(w % 8 != 0 for w in grid)
+    assert build_channel_grid(3, tile_step=8, fixed=True) == [3]

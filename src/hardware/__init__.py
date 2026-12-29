@@ -18,6 +18,11 @@ from .runtime import (
     get_hardware_info,
     select_representative_convs,
 )
+from .lut_profiler import (
+    build_channel_grid,
+    profile_per_conv_lut,
+    validate_lut_against_network,
+)
 from .steps import (
     detect_latency_steps,
     plot_step_curves,
@@ -38,6 +43,9 @@ __all__ = [
     "export_module_to_onnx",
     "extract_conv_specs",
     "select_representative_convs",
+    "build_channel_grid",
+    "profile_per_conv_lut",
+    "validate_lut_against_network",
     "sweep_conv_channels",
     "detect_latency_steps",
     "save_step_sweep",

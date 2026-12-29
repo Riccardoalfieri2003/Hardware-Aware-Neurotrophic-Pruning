@@ -68,16 +68,32 @@ All updates occur per layer (or per `DepGraph` dependency group) every $S$ fine-
 ## 4. Shared Interface Contracts (`src/common/`)
 
 ### `src/common/lut.py`
-- **Current contract (mock & interim):**
+- **Base & mock contract:**
   ```python
   class LatencyLUT:
-      def get_pair_latency(self, layer_id: str, out_ch: int, next_in_ch: int | None = None) -> float:
-          """Returns latency in milliseconds for layer_id (mock or measured)."""
-          ...
+      def get_pair_latency(self, layer_id: str, out_ch: int, next_in_ch: int | None = None) -> float: ...
+      def estimate_network_latency(self, group_widths: Mapping[str, int], ...) -> float: ...
   ```
-  Includes `MockStepLatencyLUT(tile_step=16)` so Person B can develop before real profiling finishes, plus `compute_tile_costs(...)` ($m_i$, `normalize_by="alive"` — rescaled by $n_{\text{alive}}$ in `src/dynamics/`) and `save_lut` / `load_lut`.
-- **Agreed real-profiling design (per-convolution LUT):**
-  Real hardware LUTs (`artifacts/lut_<device>.json`) will be indexed per individual convolution as `(conv_name, in_ch, out_ch) -> ms` rather than per layer pair. This eliminates double-counting intermediate layers in `estimate_network_latency` and handles groups whose downstream convolutions receive concatenated inputs (27 of 59 groups in YOLOv8). Full-network latency is then a direct sum over convolutions, and a group's tile cost is aggregated over its involved convolutions.
+  `MockStepLatencyLUT(tile_step=16)` remains available for synthetic testing and development without hardware.
+- **Per-convolution LUT (`PerConvLatencyLUT`, `ConvLatencyTable`, schema `2.0`):**
+  - Indexed per individual convolution as `(conv_name, in_ch, out_ch) -> ms`. Whole-network latency `estimate_network_latency(alive_counts, group_map)` calls `group_map.conv_widths(alive_counts)` and sums individual conv latencies, eliminating double-counting and handling concatenations cleanly.
+  - Calling `lut.bind_group_map(group_map)` enables per-group local latency queries (`get_pair_latency(group_id, width)`) over a group's `member_names` + `next_layer_names`, so `TrophicLayer` and `compute_tile_costs` work transparently with real per-conv LUTs.
+  - **Why `aligned_aware` lookup + misaligned probes:** Gate 1 measurements on CPU ONNX Runtime showed that misaligned widths (not multiples of $T=8$) are often *slower* than larger aligned widths (e.g., 57 ch > 64 ch). Storing both multiples of $T$ and misaligned (`+1`) probes with `aligned_aware` lookup (snapping misaligned queries to misaligned probes rather than `ceil`-snapping to a faster aligned width) ensures evolution and the dynamics see the real misalignment penalty.
+- **`compute_tile_costs(..., normalize_by="alive")`:**
+  - Evaluates each tile's marginal latency at its **actual width** `end = min(start + tile_step, k_alive)` rather than `(tile_i + 1) * tile_step`. This is identical on `MockStepLatencyLUT` while removing artificial step bias on linear curves (essential for an unbiased D3 ablation). Still rescaled by $n_{\text{alive}}$ inside `src/dynamics/`.
+- `save_lut` / `load_lut`: JSON round-trip auto-detecting `MockStepLatencyLUT`, `PerConvLatencyLUT`, and legacy `JSONLatencyLUT`.
+
+### `src/hardware/` *(Person A)*
+- `runtime.py`: `ConvSpec`, fused `Conv+BN+SiLU` block builder, ONNX exporter, `extract_conv_specs`, and unified backends (`ONNXRuntimeBackend`, `OpenVINOBackend`, `TensorRTBackend`).
+- `steps.py`: Multi-round randomized channel step sweep (`sweep_conv_channels`) and Gate 1 step detector (`detect_latency_steps`).
+- `lut_profiler.py`: Per-convolution LUT profiler (`profile_per_conv_lut`) with operator-signature deduplication, aligned + misaligned width grids, and randomized multi-round timing, plus whole-network validation (`validate_lut_against_network`).
+
+### `src/baselines/` *(Person A)*
+- All baselines return validated `PruningMask` objects compatible with `apply_physical_pruning`, `ChannelMaskHookManager`, and the shared Phase 2 fine-tuning script, and accept `align_to` (`1` for unrounded, `8` / $T$ for aligned rounding so comparisons against our method are fair per `NOTE_phase1.md`):
+  - `dense_baseline_mask` (`dense.py`)
+  - `uniform_taylor_mask` (`taylor.py`, consumes the same Taylor importance as `src/dynamics/signals.py`)
+  - `network_slimming_mask`, `bn_scale_scores`, `bn_l1_regularization_loss` (`slimming.py`)
+  - `fpgm_mask`, `fpgm_scores` (`fpgm.py`)
 
 ### `src/common/depgraph.py`
 - `prepare_model(model)`: float copy of the dense detector with `C2f` replaced by `C2f_v2`. **Always start from this**, so module names match across group map, masks and pruning.

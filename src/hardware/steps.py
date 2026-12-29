@@ -22,6 +22,9 @@ def sweep_conv_channels(
     batch: int = 1,
     warmup: int = 20,
     runs: int = 50,
+    rounds: int = 1,
+    randomize: bool = False,
+    seed: int = 0,
     tmp_dir: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Measure median latency (ms) of `spec` across channel widths.
@@ -34,38 +37,66 @@ def sweep_conv_channels(
         batch: Batch size (default 1 per Gate 1).
         warmup: Warmup iterations before timing.
         runs: Timed iterations per width.
+        rounds: Number of repeated measurement rounds (recommended >= 3 with randomize=True).
+        randomize: Shuffle width order within each round to reduce thermal/drift bias.
+        seed: RNG seed for randomized ordering.
         tmp_dir: Optional directory for temporary ONNX files (uses a temp dir if None).
     """
     if vary not in {"out", "in", "both"}:
         raise ValueError(f"vary must be 'out', 'in', or 'both', got '{vary}'.")
+    if rounds < 1:
+        raise ValueError(f"rounds must be >= 1, got {rounds}.")
 
-    records: list[dict[str, Any]] = []
+    width_list = [int(w) for w in widths]
+    rng = np.random.default_rng(seed)
+
+    per_width_med: dict[int, list[float]] = {w: [] for w in width_list}
+    per_width_mean: dict[int, list[float]] = {w: [] for w in width_list}
+    per_width_std: dict[int, list[float]] = {w: [] for w in width_list}
+    per_width_p10: dict[int, list[float]] = {w: [] for w in width_list}
+    per_width_p90: dict[int, list[float]] = {w: [] for w in width_list}
+
     with tempfile.TemporaryDirectory(dir=str(tmp_dir) if tmp_dir is not None else None) as td:
         td_path = Path(td)
-        for w in widths:
-            w_int = int(w)
+        # Export each width once when running multiple rounds; clean up with temp dir.
+        exported: dict[int, tuple[Path, tuple[int, ...], int, int]] = {}
+        for w_int in width_list:
             c_in = w_int if vary in {"in", "both"} else spec.in_channels
             c_out = w_int if vary in {"out", "both"} else spec.out_channels
             block = build_conv_block(spec, in_channels=c_in, out_channels=c_out)
             input_shape = (int(batch), c_in, spec.input_h, spec.input_w)
             onnx_path = td_path / f"conv_{c_in}_{c_out}.onnx"
             export_module_to_onnx(block, torch.zeros(input_shape), onnx_path)
-            timing = backend.benchmark_onnx(onnx_path, input_shape, warmup=warmup, runs=runs)
-            onnx_path.unlink(missing_ok=True)
-            records.append(
-                {
-                    "layer": spec.name,
-                    "vary": vary,
-                    "width": w_int,
-                    "in_channels": c_in,
-                    "out_channels": c_out,
-                    "median_ms": timing.median_ms,
-                    "mean_ms": timing.mean_ms,
-                    "std_ms": timing.std_ms,
-                    "p10_ms": timing.p10_ms,
-                    "p90_ms": timing.p90_ms,
-                }
-            )
+            exported[w_int] = (onnx_path, input_shape, c_in, c_out)
+
+        for _ in range(rounds):
+            order = rng.permutation(width_list).tolist() if randomize else width_list
+            for w_int in order:
+                onnx_path, input_shape, _c_in, _c_out = exported[w_int]
+                timing = backend.benchmark_onnx(onnx_path, input_shape, warmup=warmup, runs=runs)
+                per_width_med[w_int].append(timing.median_ms)
+                per_width_mean[w_int].append(timing.mean_ms)
+                per_width_std[w_int].append(timing.std_ms)
+                per_width_p10[w_int].append(timing.p10_ms)
+                per_width_p90[w_int].append(timing.p90_ms)
+
+    records: list[dict[str, Any]] = []
+    for w_int in width_list:
+        _, _, c_in, c_out = exported[w_int]
+        records.append(
+            {
+                "layer": spec.name,
+                "vary": vary,
+                "width": w_int,
+                "in_channels": c_in,
+                "out_channels": c_out,
+                "median_ms": float(np.median(per_width_med[w_int])),
+                "mean_ms": float(np.mean(per_width_mean[w_int])),
+                "std_ms": float(np.mean(per_width_std[w_int])),
+                "p10_ms": float(np.median(per_width_p10[w_int])),
+                "p90_ms": float(np.median(per_width_p90[w_int])),
+            }
+        )
     return records
 
 

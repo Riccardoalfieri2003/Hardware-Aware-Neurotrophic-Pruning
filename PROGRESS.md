@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-29] — Phase 2 Person A: Per-conv LUT contract/profiler, unbiased tile costs, & 4 baselines
+- **Author:** Riccardo / Gemini (Person A, branch `Riccardo`)
+- **Decisions:** Locked **CPU + ONNX Runtime** as target runtime (full 640 px LUT to run on Alessio's designated idle PC); kept `tile_step` configurable (default `T=8`, added $T$ ablation to `EXPERIMENTS.md`/`PLAN.md`); supported both aligned (`align_to=8`) and unrounded (`align_to=1`) outputs across all baselines for fair comparison.
+- **Done:** Added `PerConvLatencyLUT` + `ConvLatencyTable` (`aligned_aware` lookup preserving misaligned CPU penalties) and fixed `compute_tile_costs` (actual width `end`, removing linear-curve step bias) in `src/common/lut.py`. Built `src/hardware/lut_profiler.py`, `scripts/profile_lut.py`, and randomized multi-round support in `steps.py`/`profile_steps.py`. Implemented all 4 Phase 2 baselines in `src/baselines/` (`dense`, `taylor`, `slimming`, `fpgm`). Disabled TF32 in `tests/conftest.py` for RTX 4060 equivalence tests.
+- **Tested:** `pytest tests/ --models yolov8n --imgsz 160` — **55 passed, 3 slow skipped** (including new tests in `test_lut.py`, `test_hardware.py`, `test_baselines.py`). Smoke LUT (`scripts/profile_lut.py --model yolov8n --classes 20 --smoke`) validated against 6 real pruned networks with Pearson $r = 0.920$, Spearman $\rho = 0.943$.
+- **Next:** Run full 640 px per-conv LUT (`scripts/profile_lut.py --model yolov8n --classes 20 --imgsz 640 --tile-step 8 --threads 4 --rounds 3 --validate`) on Alessio's idle PC; lock dataset (PASCAL VOC) and proceed to Phase 3 (Knapsack baseline & Test D0).
+
+---
+
 ## [2026-12-29] — Group map ready for the per-convolution LUT; alignment measured
 - **Author:** Alessio / Claude (Person B)
 - **Done:** `DepGraphGroupMap.conv_widths()` in `src/common/depgraph.py` (shared file, additions only), `scripts/export_group_map.py`, group maps of YOLOv8n and YOLOv8s for 20 classes in `artifacts/`, `scripts/measure_alignment.py` (needs `src/hardware/` from branch `Riccardo`). `PROPOSAL_dynamics.md` translated: the repository is now in English only.

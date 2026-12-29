@@ -57,6 +57,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--layers", type=int, default=3, help="Number of representative layers to profile.")
     p.add_argument("--warmup", type=int, default=15, help="Warmup runs per width.")
     p.add_argument("--runs", type=int, default=40, help="Timed runs per width (median reported).")
+    p.add_argument("--rounds", type=int, default=3, help="Repeated measurement rounds (default: 3).")
+    p.add_argument("--no-randomize", action="store_true", help="Disable randomized width order per round.")
     p.add_argument("--threads", type=int, default=None, help="CPU thread count for ORT/OpenVINO.")
     p.add_argument("--out-dir", type=Path, default=None, help="Output directory (default: artifacts/step_profile_...).")
     return p.parse_args()
@@ -105,6 +107,8 @@ def main() -> None:
             batch=args.batch,
             warmup=args.warmup,
             runs=args.runs,
+            rounds=args.rounds,
+            randomize=not args.no_randomize,
         )
         analysis = detect_latency_steps(
             [r["width"] for r in records],

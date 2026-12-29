@@ -1,11 +1,14 @@
-"""Pairwise latency Lookup Table (LUT) contract and shared tile-cost calculation.
+"""Latency Lookup Table (LUT) contracts and shared tile-cost calculation.
 
 Supports:
   1. MockStepLatencyLUT: Idealized step-function LUT (default tile step = 16) so
      Track B can build and test trophic dynamics before real hardware profiling finishes.
-  2. JSONLatencyLUT: Measured pairwise-layer latency tables (TensorRT FP16 on GPU, or
-     ONNX Runtime / OpenVINO on CPU) serialized as human-readable JSON.
-  3. compute_tile_costs: Shared tile-based metabolic cost m_i (Section 10, Fig. 14).
+  2. PerConvLatencyLUT: Measured per-convolution latency tables `(conv_name, in_ch, out_ch) -> ms`
+     (agreed in Proposal v2 / Gate 1). Eliminates double-counting in full-network latency
+     and preserves misaligned-width penalties on CPU runtimes (e.g. ONNX Runtime).
+  3. JSONLatencyLUT: Legacy pairwise-layer latency LUT kept for backwards compatibility.
+  4. compute_tile_costs: Shared tile-based metabolic cost m_i (Section 10, Fig. 14),
+     evaluated at actual partial-tile widths so linear curves incur no artificial step bias.
 
 All latencies are expressed in milliseconds (ms).
 """
@@ -341,6 +344,231 @@ class JSONLatencyLUT(LatencyLUT):
         )
 
 
+@dataclass
+class ConvLatencyTable:
+    """Measured 2D latency grid (in_channels x out_channels -> ms) for one convolution.
+
+    Supports both aligned multiples of `tile_step` and misaligned widths so CPU
+    SIMD misalignment penalties (e.g., 57 ch slower than 64 ch) are preserved.
+    """
+
+    in_channels: list[int]
+    out_channels: list[int]
+    latency_ms: list[list[float]]
+    base_overhead_ms: float = 0.0
+
+    def __post_init__(self) -> None:
+        if len(self.in_channels) == 0 or len(self.out_channels) == 0:
+            raise ValueError("in_channels and out_channels must be non-empty.")
+        if any(self.in_channels[i] >= self.in_channels[i + 1] for i in range(len(self.in_channels) - 1)):
+            raise ValueError("in_channels must be strictly ascending.")
+        if any(self.out_channels[i] >= self.out_channels[i + 1] for i in range(len(self.out_channels) - 1)):
+            raise ValueError("out_channels must be strictly ascending.")
+        arr = np.asarray(self.latency_ms, dtype=np.float64)
+        expected = (len(self.in_channels), len(self.out_channels))
+        if arr.ndim != 2 or arr.shape != expected:
+            raise ValueError(f"2D latency_ms shape {arr.shape} must match {expected}.")
+        self._arr = arr
+        self._in = np.asarray(self.in_channels, dtype=np.int64)
+        self._out = np.asarray(self.out_channels, dtype=np.int64)
+
+    @staticmethod
+    def _pick_index(xs: np.ndarray, x: int, mode: str, tile_step: int) -> int:
+        if mode == "ceil":
+            return min(int(np.searchsorted(xs, x, side="left")), len(xs) - 1)
+        if mode == "nearest":
+            return int(np.argmin(np.abs(xs - x)))
+        if mode == "aligned_aware":
+            # Exact hit takes priority.
+            exact = np.flatnonzero(xs == x)
+            if exact.size > 0:
+                return int(exact[0])
+            # Match alignment class (multiple of tile_step vs misaligned) when available,
+            # so misaligned queries hit misaligned probes instead of snapping to a faster aligned width.
+            want_aligned = (x % tile_step == 0) if tile_step > 1 else True
+            same_class = np.flatnonzero((xs % tile_step == 0) == want_aligned) if tile_step > 1 else np.arange(len(xs))
+            pool = same_class if same_class.size > 0 else np.arange(len(xs))
+            best = pool[int(np.argmin(np.abs(xs[pool] - x)))]
+            return int(best)
+        raise ValueError(f"Unknown lookup mode '{mode}'. Use 'aligned_aware', 'nearest', 'ceil', or 'linear'.")
+
+    def query(self, in_ch: int, out_ch: int, mode: str = "aligned_aware", tile_step: int = 8) -> float:
+        """Query measured latency (ms) for (in_ch, out_ch)."""
+        if in_ch <= 0 or out_ch <= 0:
+            return 0.0
+        if mode == "linear":
+            ic = float(np.clip(in_ch, self._in[0], self._in[-1]))
+            oc = float(np.clip(out_ch, self._out[0], self._out[-1]))
+            ii_hi = int(np.searchsorted(self._in, ic, side="right"))
+            ii_lo = max(0, min(ii_hi - 1, len(self._in) - 1))
+            ii_hi = min(ii_lo + 1, len(self._in) - 1)
+            oi_hi = int(np.searchsorted(self._out, oc, side="right"))
+            oi_lo = max(0, min(oi_hi - 1, len(self._out) - 1))
+            oi_hi = min(oi_lo + 1, len(self._out) - 1)
+            wt_i = 0.0 if ii_hi == ii_lo else (ic - self._in[ii_lo]) / (self._in[ii_hi] - self._in[ii_lo])
+            wt_o = 0.0 if oi_hi == oi_lo else (oc - self._out[oi_lo]) / (self._out[oi_hi] - self._out[oi_lo])
+            v00 = self._arr[ii_lo, oi_lo]
+            v10 = self._arr[ii_hi, oi_lo]
+            v01 = self._arr[ii_lo, oi_hi]
+            v11 = self._arr[ii_hi, oi_hi]
+            top = v00 * (1.0 - wt_i) + v10 * wt_i
+            bot = v01 * (1.0 - wt_i) + v11 * wt_i
+            return float(top * (1.0 - wt_o) + bot * wt_o)
+
+        ii = self._pick_index(self._in, int(in_ch), mode=mode, tile_step=tile_step)
+        oi = self._pick_index(self._out, int(out_ch), mode=mode, tile_step=tile_step)
+        return float(self._arr[ii, oi])
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "in_channels": [int(v) for v in self.in_channels],
+            "out_channels": [int(v) for v in self.out_channels],
+            "latency_ms": self._arr.tolist(),
+            "base_overhead_ms": float(self.base_overhead_ms),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ConvLatencyTable":
+        return cls(
+            in_channels=[int(v) for v in data["in_channels"]],
+            out_channels=[int(v) for v in data["out_channels"]],
+            latency_ms=data["latency_ms"],
+            base_overhead_ms=float(data.get("base_overhead_ms", 0.0)),
+        )
+
+
+@dataclass
+class PerConvLatencyLUT(LatencyLUT):
+    """Per-convolution latency LUT keyed by conv module name: (conv_name, in_ch, out_ch) -> ms.
+
+    Whole-network latency is a direct sum over all convolutions using
+    `group_map.conv_widths(alive_counts)`, avoiding double-counting and handling
+    concatenations cleanly. Call `bind_group_map(group_map)` so `get_pair_latency`
+    and `compute_tile_costs` can evaluate per-group local latency over affected convs.
+    """
+
+    convs: dict[str, ConvLatencyTable]
+    tile_step: int = 8
+    lookup_mode: str = "aligned_aware"
+    metadata: dict[str, Any] = field(default_factory=dict)
+    group_map: Any = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.tile_step <= 0:
+            raise ValueError(f"tile_step must be positive, got {self.tile_step}")
+        if self.lookup_mode not in {"aligned_aware", "nearest", "ceil", "linear"}:
+            raise ValueError(f"Invalid lookup_mode '{self.lookup_mode}'.")
+        self.metadata.setdefault("kind", "per_conv_json")
+        self.metadata.setdefault("unit", "ms")
+
+    def bind_group_map(self, group_map: Any) -> "PerConvLatencyLUT":
+        """Attach a DepGraphGroupMap for group-level latency queries and network sums."""
+        self.group_map = group_map
+        return self
+
+    def has_layer(self, layer_id: str) -> bool:
+        if layer_id in self.convs:
+            return True
+        if self.group_map is not None and layer_id in self.group_map.group_by_id:
+            return True
+        return False
+
+    def get_conv_latency(self, conv_name: str, in_ch: int, out_ch: int) -> float:
+        """Return measured latency (ms) for a single convolution at (in_ch, out_ch)."""
+        if conv_name not in self.convs:
+            raise KeyError(
+                f"Convolution '{conv_name}' not found in PerConvLatencyLUT. "
+                f"Available sample: {list(self.convs)[:5]}"
+            )
+        return self.convs[conv_name].query(
+            int(in_ch), int(out_ch), mode=self.lookup_mode, tile_step=self.tile_step
+        )
+
+    def get_base_overhead(self, layer_id: str) -> float:
+        if self.group_map is not None and layer_id in self.group_map.group_by_id:
+            g = self.group_map.get(layer_id)
+            affected = set(g.member_names) | set(g.next_layer_names)
+            return float(sum(self.convs[n].base_overhead_ms for n in affected if n in self.convs))
+        if layer_id in self.convs:
+            return float(self.convs[layer_id].base_overhead_ms)
+        return 0.0
+
+    def get_group_local_latency(
+        self,
+        group_id: str,
+        width: int,
+        group_widths: Mapping[str, int] | None = None,
+    ) -> float:
+        """Sum latencies of all convolutions whose in_ch or out_ch depends on `group_id`."""
+        if self.group_map is None:
+            raise RuntimeError("PerConvLatencyLUT requires bind_group_map(group_map) for group queries.")
+        g = self.group_map.get(group_id)
+        widths = dict(group_widths) if group_widths is not None else {}
+        widths[group_id] = int(width)
+        conv_w = self.group_map.conv_widths(widths)
+        affected = list(dict.fromkeys([*g.member_names, *g.next_layer_names]))
+        total = 0.0
+        for cname in affected:
+            if cname in self.convs and cname in conv_w:
+                c_in, c_out = conv_w[cname]
+                total += self.get_conv_latency(cname, c_in, c_out)
+        return float(total)
+
+    def get_pair_latency(self, layer_id: str, out_ch: int, next_in_ch: int | None = None) -> float:
+        """Group-level or single-conv latency (ms) implementing the LatencyLUT contract."""
+        if self.group_map is not None and layer_id in self.group_map.group_by_id:
+            return self.get_group_local_latency(layer_id, int(out_ch))
+        if layer_id in self.convs:
+            tbl = self.convs[layer_id]
+            in_ch = int(tbl.in_channels[-1] if next_in_ch is None else next_in_ch)
+            return self.get_conv_latency(layer_id, in_ch, int(out_ch))
+        raise KeyError(
+            f"Layer '{layer_id}' not found in PerConvLatencyLUT "
+            "(bind_group_map() may be required for group_id queries)."
+        )
+
+    def estimate_network_latency(
+        self,
+        group_widths: Mapping[str, int],
+        next_widths: Mapping[str, int] | None = None,
+        group_map: Any = None,
+    ) -> float:
+        """Instantaneous whole-network latency proxy: sum per-conv latencies without double-counting."""
+        gm = group_map if group_map is not None else self.group_map
+        if gm is None:
+            raise RuntimeError(
+                "PerConvLatencyLUT.estimate_network_latency() requires a DepGraphGroupMap "
+                "(pass group_map=... or call bind_group_map(group_map))."
+            )
+        conv_w = gm.conv_widths(group_widths)
+        total_ms = 0.0
+        for cname, (c_in, c_out) in conv_w.items():
+            if cname in self.convs:
+                total_ms += self.get_conv_latency(cname, c_in, c_out)
+        return float(total_ms)
+
+    def to_dict(self) -> dict[str, Any]:
+        meta = dict(self.metadata)
+        meta["kind"] = "per_conv_json"
+        return {
+            "schema_version": "2.0",
+            "metadata": meta,
+            "tile_step": int(self.tile_step),
+            "lookup_mode": self.lookup_mode,
+            "convs": {cname: tbl.to_dict() for cname, tbl in sorted(self.convs.items())},
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "PerConvLatencyLUT":
+        convs = {str(cname): ConvLatencyTable.from_dict(tbl) for cname, tbl in data["convs"].items()}
+        return cls(
+            convs=convs,
+            tile_step=int(data.get("tile_step", 8)),
+            lookup_mode=str(data.get("lookup_mode", "aligned_aware")),
+            metadata=dict(data.get("metadata", {})),
+        )
+
+
 def compute_tile_costs(
     lut: LatencyLUT,
     layer_id: str,
@@ -406,7 +634,9 @@ def compute_tile_costs(
         start = tile_i * tile_step
         end = min(start + tile_step, k_alive)
         occ = end - start
-        tile_width = (tile_i + 1) * tile_step
+        # Evaluate at the actual width `end` rather than `(tile_i + 1) * tile_step`:
+        # identical on step-function LUTs, but avoids creating artificial steps on linear curves.
+        tile_width = end
         cur_lat = lut.get_pair_latency(layer_id, tile_width, next_in_ch)
         delta = max(0.0, cur_lat - prev_lat)
         prev_lat = max(prev_lat, cur_lat)
@@ -440,6 +670,8 @@ def load_lut(path: str | Path) -> LatencyLUT:
     with in_path.open("r", encoding="utf-8") as f:
         data = json.load(f)
     kind = data.get("metadata", {}).get("kind")
+    if kind == "per_conv_json" or "convs" in data:
+        return PerConvLatencyLUT.from_dict(data)
     if kind == "mock_step" or ("pairs" not in data and "tile_cost_ms" in data):
         return MockStepLatencyLUT.from_dict(data)
     if "pairs" in data:

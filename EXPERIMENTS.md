@@ -5,7 +5,7 @@
 ## Experimental Configuration
 - **Main Model:** `YOLOv8s` (Prototype: `YOLOv8n`)
 - **Dataset:** `<TBD: PASCAL VOC / VisDrone>`
-- **Target Latency Device & Runtime:** `<TBD: e.g., CPU OpenVINO / T4 TensorRT FP16>`
+- **Target Latency Device & Runtime:** `CPU — ONNX Runtime (4 threads, single designated idle PC; default T = 8, with T ablation planned)`
 - **Shared Search Budget (Phase 1):** `<TBD: e.g., 500 evaluations>`
 - **Shared Final Fine-Tuning (Phase 2):** `<TBD: epochs, optimizer, LR>`
 
@@ -43,6 +43,12 @@ YOLOv8n, 20 classes, 640 px, batch 1, random weights, ONNX Runtime on CPU (i7-13
 
 Reproduce with `scripts/measure_alignment.py` (needs `src/hardware/` from branch `Riccardo`).
 
+### Smoke per-convolution LUT validation (Phase 2 pipeline check)
+YOLOv8n (`nc=20`, `160 px`, coarse smoke grid `max_aligned_points=2`, 1 round, CPU ONNX Runtime, `T=8`, misaligned probes enabled), via `python scripts/profile_lut.py --model yolov8n --classes 20 --smoke` (72 convs deduplicated to 530 unique configs, 22 s). Full production LUT (`640 px`, 3+ rounds) will run on the single designated idle PC.
+
+- **Correlation vs. real physically-pruned networks (6 cases):** Pearson $r = 0.920$, Spearman $\rho = 0.943$, MAPE $= 22.5\%$.
+- **Misalignment captured:** `uniform_75_aligned` (LUT 4.54 ms / Real 3.41 ms) vs. `uniform_75_plus1` (LUT 5.41 ms / Real 4.11 ms); `uniform_50_aligned` (LUT 1.99 ms / Real 1.73 ms) vs. `uniform_50_minus1` (LUT 2.13 ms / Real 2.76 ms).
+
 ---
 
 ## 1. Gate 2 — Test D0 (Single-Layer / Manual Dynamics vs. Greedy)
@@ -73,6 +79,8 @@ Reproduce with `scripts/measure_alignment.py` (needs `src/hardware/` from branch
 | **D2b** | Overlap metric | $p = 1$ vs. $p = 2$ | | | | |
 | **D2b** | Overlap metric | Weight vs. Activation sim | | | | |
 | **D3** | Hardware cost & alignment | $\kappa = 0$ | | | | |
+| **D3** | Tile step sensitivity | $T = 8$ vs. $T = 16$ | | | | Verify whether $T=8$ is optimal on CPU ONNX Runtime |
+| **D3** | Fair final rounding | Aligned (mult. of $T$) vs. unrounded | | | | Apply identically to all baselines & evolved models |
 | **D3** | Abstract metabolic cost | Budgeted Broadcast cost | | | | |
 | **D4** | Decaying rate | $d = 1$ (constant) | | | | |
 | **D5** | Co-evolution vs. NSGA-II | 3 species vs. single genome | | | | |

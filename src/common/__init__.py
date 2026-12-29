@@ -24,10 +24,12 @@ from .depgraph import (
     unwrap_detection_model,
 )
 from .lut import (
+    ConvLatencyTable,
     JSONLatencyLUT,
     LatencyLUT,
     MockStepLatencyLUT,
     PairLatencyTable,
+    PerConvLatencyLUT,
     compute_tile_costs,
     load_lut,
     save_lut,
@@ -44,6 +46,8 @@ from .pruning import (
 __all__ = [
     # lut
     "LatencyLUT",
+    "ConvLatencyTable",
+    "PerConvLatencyLUT",
     "PairLatencyTable",
     "JSONLatencyLUT",
     "MockStepLatencyLUT",

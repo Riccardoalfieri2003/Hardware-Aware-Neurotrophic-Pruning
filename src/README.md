@@ -1,10 +1,14 @@
 ### Module Contracts at a Glance
 
 * **`src/common/lut.py`**
-   * **`MockStepLatencyLUT`:** Idealized step function ($L(w) = \text{base\_overhead} + \lceil w / T \rceil \cdot \text{tile\_cost}$) defaulting to `tile_step=16` so Track B can develop and test trophic dynamics before real profiling finishes.
-   * **`JSONLatencyLUT` & `PairLatencyTable`:** Stores measured latencies in 1D or 2D grids with `ceil`, `nearest`, or `linear`/bilinear lookup modes, plus `estimate_network_latency(...)` for instantaneous Phase 1 fitness scoring. Real profiling will transition to per-convolution `(in_ch, out_ch) -> ms` entries (see `ARCHITECTURE.md` section 4).
-   * **`compute_tile_costs(...)`:** Implements the shared tile-based metabolic cost ($m_i$) from Section 10 / Figure 14—ranks alive channels by descending abundance, packs them into tiles of size `tile_step`, charges each tile's marginal latency split across its occupants (normalized over active tiles by default), and returns `0.0` for dead channels.
-   * **`save_lut` / `load_lut`:** Human-readable JSON round-trip with hardware/runtime metadata (`device_name`, `runtime`, `precision`, `tile_step`, `unit="ms"`).
+   * **`MockStepLatencyLUT`:** Idealized step function ($L(w) = \text{base\_overhead} + \lceil w / T \rceil \cdot \text{tile\_cost}$) defaulting to `tile_step=16` for synthetic testing.
+   * **`PerConvLatencyLUT` & `ConvLatencyTable` (schema `2.0`):** Per-convolution latency LUT (`(conv_name, in_ch, out_ch) -> ms`) with `aligned_aware` lookup so misaligned CPU widths preserve their real latency penalty. Uses `group_map.conv_widths(...)` for double-count-free `estimate_network_latency(...)` and `bind_group_map(...)` for group-level queries.
+   * **`compute_tile_costs(...)`:** Shared tile-based metabolic cost ($m_i$) evaluated at each tile's actual width `end` (no artificial step bias on linear curves), returning `0.0` for dead channels.
+   * **`save_lut` / `load_lut`:** Human-readable JSON round-trip supporting `MockStepLatencyLUT`, `PerConvLatencyLUT`, and legacy `JSONLatencyLUT`.
+
+* **`src/hardware/`** *(Person A)*: `runtime.py` (ONNX Runtime, OpenVINO, TensorRT FP16 backends + `ConvSpec`), `steps.py` (randomized multi-round step sweep & detector), `lut_profiler.py` (`profile_per_conv_lut` with op deduplication + `validate_lut_against_network`).
+
+* **`src/baselines/`** *(Person A)*: Engineering baselines returning validated `PruningMask`s with configurable `align_to` (`1` unrounded or `8` aligned): `dense_baseline_mask`, `uniform_taylor_mask`, `network_slimming_mask` (+ `bn_l1_regularization_loss`), and `fpgm_mask`.
 
 
 * **`src/common/depgraph.py`**: `prepare_model` (dense model with `C2f` -> `C2f_v2`), `build_depgraph` / `DepGraphGroupMap` (groups tagged `backbone` / `neck` / `head`, JSON save/load). `conv_widths(alive_counts)` gives `(in_ch, out_ch)` of every convolution once pruned, for the per-convolution LUT. The final `Detect` convs and DFL are never pruned.

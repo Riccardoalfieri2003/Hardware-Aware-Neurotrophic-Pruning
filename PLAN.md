@@ -5,7 +5,7 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ## Phase 0 — Shared Foundation (Both)
 - [x] Set up GitHub repo, `.gitignore`, and `requirements.txt` (`ultralytics`, `torch-pruning`, `pymoo`, `pytest`).
 - [ ] Lock dataset choice (`VOC.yaml` or `VisDrone.yaml`) and generate fixed 3-way split indices (`train`, `control`, `val`).
-- [ ] Lock target latency device (CPU ONNX/OpenVINO vs. single GPU TensorRT FP16).
+- [~] Lock target latency device (CPU ONNX Runtime locked; single designated idle PC to run full LUT & final benchmarks).
 - [x] Implement shared contracts in `src/common/`: `lut.py` (with mock step-function LUT), `depgraph.py`, and `pruning.py`.
 
 ---
@@ -14,13 +14,13 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 - [x] **[Person A]** Set up target runtime export pipeline (TensorRT or ONNX/OpenVINO) and `scripts/profile_steps.py`.
 - [x] **[Person A]** Sweep 1–128 channels on sample YOLO layers to measure real latency steps and determine true tile size.
 - [x] **[Person B]** Implement `DepGraph` group extraction (`group_map.json`) and Taylor EMA / activation correlation hooks.
-- [~] **[Gate 1 — Go/No-Go]** Confirm usable latency steps on `YOLOv8n` or trigger Plan B (`YOLOv8s`, higher resolution, or CPU-first target). Freeze `src/common/` interfaces.
+- [x] **[Gate 1 — Go/No-Go]** Confirm usable latency steps on `YOLOv8n` or trigger Plan B (`YOLOv8s`, higher resolution, or CPU-first target). Freeze `src/common/` interfaces. *(Passed on CPU ONNX Runtime; strong alignment effect confirmed, `PerConvLatencyLUT` + `conv_widths()` + unbiased `compute_tile_costs` frozen; $T$ kept configurable with default 8 and ablation planned.)*
 
 ---
 
 ## Phase 2 — Lookup Table & Core Dynamics
-- [ ] **[Person A]** Measure per-convolution LUT (`artifacts/lut_<device>.json`, `(in_ch, out_ch) -> ms`) and validate against full-network timings.
-- [ ] **[Person A]** Implement engineering baselines: Dense YOLO, Uniform Taylor, Network Slimming, and FPGM.
+- [~] **[Person A]** Measure per-convolution LUT (`artifacts/lut_<device>.json`, `(in_ch, out_ch) -> ms`) and validate against full-network timings. *(Profiler + validator built and smoke-validated on `YOLOv8n`; full 640 px LUT to be executed on the single designated idle PC.)*
+- [x] **[Person A]** Implement engineering baselines: Dense YOLO, Uniform Taylor, Network Slimming, and FPGM.
 - [~] **[Person B]** Implement Lotka-Volterra trophic dynamics in `src/dynamics/` using the mock LUT.
 - [~] **[Person B]** Verify numerical stability (no NaNs on masked channels, alive-only normalization, apoptosis counter $\kappa$).
 - [ ] **[Sync]** Person A hands over real LUT; Person B swaps it in.
@@ -46,7 +46,7 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ## Phase 5 — Co-Evolution & Ablations
 - [ ] **[Person A]** Begin Phase 2 full fine-tuning and export on baseline Pareto points.
 - [ ] **[Person B]** Run 3-species Cooperative Co-evolution (`backbone`, `neck`, `head`) under the same evaluation budget (D5).
-- [ ] **[Person B]** Run ablations: $\lambda = 0$ (D2a), $p=1$ vs. $p=2$ and weight vs. activation similarity (D2b), $\kappa = 0$ (D3), $d = 1$ (D4), $\gamma = 0$ (no layer trophic support), and abstract metabolic cost (Budgeted Broadcast).
+- [ ] **[Person B]** Run ablations: $\lambda = 0$ (D2a), $p=1$ vs. $p=2$ and weight vs. activation similarity (D2b), $\kappa = 0$ (D3), tile step $T$ sensitivity (e.g., $T=8$ vs. $T=16$), $d = 1$ (D4), $\gamma = 0$ (no layer trophic support), and abstract metabolic cost (Budgeted Broadcast). Report both aligned (multiples of $T$) and unrounded final networks across all methods.
 - [ ] **[Sync]** Person B hands over final Pareto-front genomes and pruned masks.
 
 ---

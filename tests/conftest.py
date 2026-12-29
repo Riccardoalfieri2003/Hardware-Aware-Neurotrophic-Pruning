@@ -1,4 +1,14 @@
 import pytest
+import torch
+
+
+def pytest_configure(config):
+    # Disable TF32 on Ampere/Ada GPUs (e.g. RTX 4060) so float32 equivalence tests
+    # between soft-masked and physically pruned models do not drift by ~0.3 px.
+    if hasattr(torch.backends, "cudnn"):
+        torch.backends.cudnn.allow_tf32 = False
+    if hasattr(torch.backends, "cuda") and hasattr(torch.backends.cuda, "matmul"):
+        torch.backends.cuda.matmul.allow_tf32 = False
 
 
 def pytest_addoption(parser):
