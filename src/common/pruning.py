@@ -185,7 +185,8 @@ class _MaskHook:
     def __call__(self, _mod: nn.Module, _inp: Any, out: torch.Tensor) -> torch.Tensor:
         m = self.masks[self.group_id]
         if m.device != out.device or m.dtype != out.dtype:
-            m = self.masks[self.group_id] = m.to(device=out.device, dtype=out.dtype)
+            # Cast locally without mutating the shared mask dict (safe across AMP/FP32 EMA copies).
+            m = m.to(device=out.device, dtype=out.dtype)
         shape = [1] * out.ndim
         shape[1] = -1
         return out * m.view(shape)

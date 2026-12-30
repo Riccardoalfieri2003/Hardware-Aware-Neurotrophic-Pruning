@@ -9,6 +9,17 @@ converge exclusively through the modules in this package:
                  so import it explicitly: `from src.common.trainer import ...`).
 """
 
+from .data import (
+    VOC_NAMES,
+    collect_relative_images,
+    ensure_voc_downloaded,
+    prepare_voc_splits,
+    primary_class_for_image,
+    stratified_train_control_split,
+    verify_disjoint_splits,
+    write_split_lists,
+    write_voc_yamls,
+)
 from .depgraph import (
     C2f_v2,
     DepGraphGroupMap,
@@ -54,6 +65,16 @@ __all__ = [
     "compute_tile_costs",
     "load_lut",
     "save_lut",
+    # data
+    "VOC_NAMES",
+    "collect_relative_images",
+    "primary_class_for_image",
+    "stratified_train_control_split",
+    "verify_disjoint_splits",
+    "write_split_lists",
+    "write_voc_yamls",
+    "ensure_voc_downloaded",
+    "prepare_voc_splits",
     # depgraph
     "C2f_v2",
     "GroupInfo",

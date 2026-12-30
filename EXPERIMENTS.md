@@ -3,8 +3,9 @@
 *Record only reproducible runs. Never log Phase 1 control-split mAP in the final validation columns.*
 
 ## Experimental Configuration
-- **Main Model:** `YOLOv8s` (Prototype: `YOLOv8n`)
-- **Dataset:** `<TBD: PASCAL VOC / VisDrone>`
+- **Main Model:** `YOLOv8s` (Prototype / debugging: `YOLOv8n`; Phase 0 starts with dense `YOLOv8s` fine-tuned on VOC until converged)
+- **Dataset:** `PASCAL VOC 2007+2012 (VOC.yaml, 20 classes: 16,551 train -> 15,751 train_search + 800 stratified control [seed=42], 4,952 official val)`
+- **Transfer Stretch Goal (Phase 6, optional):** `VisDrone (VisDrone.yaml, 10 classes) — frozen-genome transfer from 2–3 VOC-evolved Pareto genomes (zero re-evolution, reusing hardware LUT)`
 - **Target Latency Device & Runtime:** `CPU — ONNX Runtime (4 threads, single designated idle PC; default T = 8, with T ablation planned)`
 - **Shared Search Budget (Phase 1):** `<TBD: e.g., 500 evaluations>`
 - **Shared Final Fine-Tuning (Phase 2):** `<TBD: epochs, optimizer, LR>`
@@ -85,3 +86,14 @@ YOLOv8n (`nc=20`, `160 px`, coarse smoke grid `max_aligned_points=2`, 1 round, C
 | **D4** | Decaying rate | $d = 1$ (constant) | | | | |
 | **D5** | Co-evolution vs. NSGA-II | 3 species vs. single genome | | | | |
 | **Support** | Layer trophic support | $\gamma = 0$ (isolated layers) | | | | |
+
+---
+
+## 4. Optional Phase 6 Stretch Goal — Cross-Dataset Frozen-Genome Transfer (`VisDrone.yaml`, 10 classes)
+*Zero re-evolution: fine-tune dense `YOLOv8s` on VisDrone, measure static $s_L$, run single developmental passes with 2–3 VOC-evolved Pareto genomes reusing the existing hardware LUT, physically prune + fine-tune, and compare against fast baselines.*
+
+| Method / Genome | Params (M) | FLOPs (G) | Val `mAP@0.5:0.95` | Val `mAP@0.5` | Latency (ms, b=1) | Notes |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| Dense `YOLOv8s` (VisDrone) | | | | | | Reference |
+| Fast Baselines (Taylor / Slimming / FPGM) | | | | | | Same Phase 2 fine-tuning |
+| Frozen VOC Pareto Genomes (2–3 points) | | | | | | Zero re-evolution |

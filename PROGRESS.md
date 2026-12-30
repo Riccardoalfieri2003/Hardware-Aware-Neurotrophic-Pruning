@@ -4,6 +4,15 @@
 
 ---
 
+## [2026-12-30] — Phase 0 finished: PASCAL VOC 3-way split tooling & doc sync
+- **Author:** Riccardo / Gemini (Person A, branch `Riccardo`)
+- **Done:** Implemented deterministic, primary-class-stratified PASCAL VOC 2007+2012 3-way split tooling (`src/common/data.py`, `scripts/prepare_voc_splits.py`) generating portable `configs/splits/*.txt`, `configs/voc_search.yaml` (`train_search` + ~800 `control`, seed 42), and `configs/voc_final.yaml` (16,551 train + 4,952 official val). Updated `_MaskHook.__call__` in `src/common/pruning.py` to cast device/dtype locally without mutating the shared mask dict. Synced locked-in model/dataset/transfer/LUT-v2/Dynamics-v2 decisions across `PLAN.md`, `ARCHITECTURE.md`, `EXPERIMENTS.md`, and `src/README.md` (`src/dynamics/` untouched).
+- **Files created/modified:** `src/common/data.py`, `src/common/__init__.py`, `src/common/pruning.py`, `scripts/prepare_voc_splits.py`, `tests/test_data.py`, `PLAN.md`, `ARCHITECTURE.md`, `EXPERIMENTS.md`, `src/README.md`, `PROGRESS.md`.
+- **Tested:** `pytest tests/ --models yolov8n --imgsz 160` — **58 passed, 3 slow skipped** (including 3 new split-disjointness/YAML tests in `tests/test_data.py`).
+- **Next:** Run `python scripts/prepare_voc_splits.py` on a machine with VOC downloaded (or trigger the 2.8 GB auto-download) to materialize `configs/splits/` + YAMLs, then fine-tune dense `YOLOv8s` on VOC until converged.
+
+---
+
 ## [2026-12-29] — Phase 2 Person A: Per-conv LUT contract/profiler, unbiased tile costs, & 4 baselines
 - **Author:** Riccardo / Gemini (Person A, branch `Riccardo`)
 - **Decisions:** Locked **CPU + ONNX Runtime** as target runtime (full 640 px LUT to run on Alessio's designated idle PC); kept `tile_step` configurable (default `T=8`, added $T$ ablation to `EXPERIMENTS.md`/`PLAN.md`); supported both aligned (`align_to=8`) and unrounded (`align_to=1`) outputs across all baselines for fair comparison.

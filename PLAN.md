@@ -4,9 +4,10 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 
 ## Phase 0 — Shared Foundation (Both)
 - [x] Set up GitHub repo, `.gitignore`, and `requirements.txt` (`ultralytics`, `torch-pruning`, `pymoo`, `pytest`).
-- [ ] Lock dataset choice (`VOC.yaml` or `VisDrone.yaml`) and generate fixed 3-way split indices (`train`, `control`, `val`).
+- [x] Lock dataset choice (**PASCAL VOC 2007+2012**, `VOC.yaml`, 20 classes, 16,551 train / 4,952 official val) and implement deterministic 3-way split tooling (`src/common/data.py`, `scripts/prepare_voc_splits.py` -> `configs/splits/*.txt`, `configs/voc_search.yaml`, `configs/voc_final.yaml`, ~800 stratified `control` images, seed `42`).
+- [ ] **[Person B / GPU]** Fine-tune dense `YOLOv8s` (main model; `YOLOv8n` for prototyping) on VOC until converged to establish the shared dense starting checkpoint (run on Person B's GPU or Colab GPU; share `.pt` via Drive).
 - [~] Lock target latency device (CPU ONNX Runtime locked; single designated idle PC to run full LUT & final benchmarks).
-- [x] Implement shared contracts in `src/common/`: `lut.py` (with mock step-function LUT), `depgraph.py`, and `pruning.py`.
+- [x] Implement shared contracts in `src/common/`: `lut.py` (with mock step-function LUT and `PerConvLatencyLUT`), `depgraph.py`, `pruning.py`, and `data.py`.
 
 ---
 
@@ -54,7 +55,7 @@ Status legend: `[ ]` Todo | `[~]` In Progress | `[x]` Done
 ## Phase 6 — Final Benchmarking
 - [ ] **[Person A]** Physically prune (`torch-pruning`), run identical Phase 2 fine-tuning, and export all final models.
 - [ ] **[Person A]** Measure real latency (batch 1), throughput, CPU FPS, `mAP@0.5:0.95`, `mAP@0.5`, FLOPs, params, and Pareto Hypervolume.
-- [ ] **[Person B]** Optional transfer test (`YOLOv8n` evolved rules applied to `YOLOv8s`) and final literature check.
+- [ ] **[Person B]** Optional cross-dataset transfer stretch goal: **VisDrone (`VisDrone.yaml`, 10 classes)** frozen-genome transfer test (zero re-evolution — fine-tune dense `YOLOv8s` on VisDrone, measure static $s_L$, run single developmental passes with 2–3 VOC-evolved Pareto genomes reusing the existing hardware LUT, physically prune + fine-tune, and compare against fast baselines) and final literature check.
 - [ ] **[Sync]** Freeze all tables in `EXPERIMENTS.md` and generate final Pareto plots.
 
 ---

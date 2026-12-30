@@ -46,8 +46,8 @@ All updates occur per layer (or per `DepGraph` dependency group) every $S$ fine-
 4. **Growth Rate & Ricker (Exponential) Lotka-Volterra Update:**
    $$r_i = s_L^{\gamma} \, \tilde{u}_i - \kappa \, n_{\text{alive}} \, m_i$$
    $$\eta_t = \eta_0 \cdot d^{\lfloor t / S \rfloor}$$
-   $$N_i \leftarrow \max\left(N_i \exp\left[\eta_t \left(r_i - \sum_j \alpha_{ij} N_j\right)\right], \, 10^{-6}\right)$$
-   The exponential (Ricker) form guarantees $N_i > 0$ for any step size and prevents simultaneous layer-wide collapse.
+   $$N_i \leftarrow \max\left(N_i \exp\left(\text{clip}\left[\eta_t \left(r_i - \sum_j \alpha_{ij} N_j\right)\right]\right), \, 10^{-6}\right)$$
+   The exponential (Ricker) form with clamped exponent guarantees $N_i > 0$, prevents overflow, and avoids simultaneous layer-wide collapse.
 
 5. **Apoptosis (Soft Masking):**
    If $N_i < \theta$ for $k$ consecutive updates, channel $i$ is marked dead (masked to zero; $N_i = 0$ thereafter). Physical removal via `torch-pruning` occurs at the end of development.
@@ -76,7 +76,7 @@ All updates occur per layer (or per `DepGraph` dependency group) every $S$ fine-
   ```
   `MockStepLatencyLUT(tile_step=16)` remains available for synthetic testing and development without hardware.
 - **Per-convolution LUT (`PerConvLatencyLUT`, `ConvLatencyTable`, schema `2.0`):**
-  - Indexed per individual convolution as `(conv_name, in_ch, out_ch) -> ms`. Whole-network latency `estimate_network_latency(alive_counts, group_map)` calls `group_map.conv_widths(alive_counts)` and sums individual conv latencies, eliminating double-counting and handling concatenations cleanly.
+  - Indexed per individual convolution as `(conv_name, in_ch, out_ch) -> ms` (profiled and cached/deduplicated by unique conv signature `(in_ch, out_ch, k, s, H, W)`). Whole-network latency `estimate_network_latency(alive_counts, group_map)` calls `group_map.conv_widths(alive_counts)` and sums individual conv latencies, eliminating intermediate-layer double-counting and handling `Concat` inputs accurately.
   - Calling `lut.bind_group_map(group_map)` enables per-group local latency queries (`get_pair_latency(group_id, width)`) over a group's `member_names` + `next_layer_names`, so `TrophicLayer` and `compute_tile_costs` work transparently with real per-conv LUTs.
   - **Why `aligned_aware` lookup + misaligned probes:** Gate 1 measurements on CPU ONNX Runtime showed that misaligned widths (not multiples of $T=8$) are often *slower* than larger aligned widths (e.g., 57 ch > 64 ch). Storing both multiples of $T$ and misaligned (`+1`) probes with `aligned_aware` lookup (snapping misaligned queries to misaligned probes rather than `ceil`-snapping to a faster aligned width) ensures evolution and the dynamics see the real misalignment penalty.
 - **`compute_tile_costs(..., normalize_by="alive")`:**
@@ -119,9 +119,14 @@ All updates occur per layer (or per `DepGraph` dependency group) every $S$ fine-
 
 ### `src/common/pruning.py`
 - **Mask format:** `PruningMask`, `group_id -> 1D bool numpy array` of shape `(num_channels,)`; `True` = alive, `False` = dead.
-- `ChannelMaskHookManager(model, group_map)`: soft masks for Phase 1. Zeroes the BatchNorm output of each member, so outputs equal those of the physically pruned network. `_MaskHook.__deepcopy__` shares the live mask dictionary across model copies, so `trainer_for(...).get_model()` and Ultralytics EMA copies stay synchronized with later `update_mask` / `update_all` calls.
+- `ChannelMaskHookManager(model, group_map)`: soft masks for Phase 1. Zeroes the BatchNorm output of each member, so outputs equal those of the physically pruned network. `_MaskHook.__deepcopy__` shares the live mask dictionary across Ultralytics `get_model()` and EMA copies, casting device/dtype locally in `__call__` without mutating the shared dict so later `update_mask` / `update_all` calls stay synchronized safely across AMP/FP32 copies.
 - `apply_physical_pruning(model, group_map, mask, example_inputs)`: permanent removal via `torch-pruning`.
 - `save_pruned_checkpoint` / `load_pruned_checkpoint`, `compute_model_stats`.
 
+### `src/common/data.py`
+- Deterministic PASCAL VOC 2007+2012 3-way split utilities (`prepare_voc_splits`, `stratified_train_control_split`, `verify_disjoint_splits`, `write_split_lists`, `write_voc_yamls`) invoked via `scripts/prepare_voc_splits.py`.
+- Writes portable relative lists under `configs/splits/`, Ultralytics `./` lists inside the VOC root, `configs/voc_search.yaml` (Phase 1: `train_search` + ~800 stratified `control`, seed `42`), and `configs/voc_final.yaml` (Phase 2: full 16,551 train + 4,952 official val).
+
 ### `src/common/trainer.py`
 - `trainer_for(model)`: Ultralytics trainer class that keeps a pruned architecture. **Do not call `YOLO(...).train()` on a pruned model**: it rebuilds the dense network from YAML.
+- **Workflow invariant:** All core logic lives in `src/*.py` and `scripts/*.py`; `notebooks/*.ipynb` are thin launchers only (identical workflow across local GeForce and VS Code + Colab GPU).

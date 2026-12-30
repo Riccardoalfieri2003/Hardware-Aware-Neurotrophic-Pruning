@@ -13,7 +13,9 @@
 
 * **`src/common/depgraph.py`**: `prepare_model` (dense model with `C2f` -> `C2f_v2`), `build_depgraph` / `DepGraphGroupMap` (groups tagged `backbone` / `neck` / `head`, JSON save/load). `conv_widths(alive_counts)` gives `(in_ch, out_ch)` of every convolution once pruned, for the per-convolution LUT. The final `Detect` convs and DFL are never pruned.
 
-* **`src/common/pruning.py`**: `PruningMask` (`True` = keep), `ChannelMaskHookManager` (soft masks that stay synchronized across `deepcopy`, e.g., trainer and EMA copies), `apply_physical_pruning`, model stats, checkpoint I/O.
+* **`src/common/pruning.py`**: `PruningMask` (`True` = keep), `ChannelMaskHookManager` (soft masks that stay synchronized across `deepcopy` and cast device/dtype locally without mutating the shared dict), `apply_physical_pruning`, model stats, checkpoint I/O.
+
+* **`src/common/data.py`**: Deterministic PASCAL VOC 3-way split helpers (`prepare_voc_splits`, `stratified_train_control_split`, `verify_disjoint_splits`, `write_voc_yamls`) invoked via `scripts/prepare_voc_splits.py`.
 
 * **`src/common/trainer.py`**: `trainer_for(model)` fine-tunes a pruned model without Ultralytics rebuilding the dense one.
 
